@@ -1471,6 +1471,7 @@ new pane address.
 rendered document, and its SOURCE is reached by "Open as -> Editor" (§4.3), which
 is also how it is changed. The renderer is a web document like the terminal and
 editor surfaces, and it follows the active theme live (§4.6).
+Wide tables scroll horizontally within the table, without moving the surrounding text.
 
 The rendered document's context menu offers Copy, Copy link address, Copy image,
 and Select all where applicable. It does not offer Save Page or View Source for
