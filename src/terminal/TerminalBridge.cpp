@@ -4,6 +4,8 @@
 #include "TerminalController.h"
 
 #include <QByteArray>
+#include <QDesktopServices>
+#include <QUrl>
 
 namespace ch {
 
@@ -133,6 +135,15 @@ bool TerminalBridge::sendBinaryInput(const QString& base64, quint64 generation)
     if (self)
         emit inputRejected();
     return false;
+}
+
+void TerminalBridge::openWebLink(const QString& address)
+{
+    const QUrl url(address, QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https")))
+        return;
+    QDesktopServices::openUrl(url);
 }
 
 void TerminalBridge::resize(int cols, int rows)

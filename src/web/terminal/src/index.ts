@@ -72,6 +72,8 @@ export interface TerminalBridge {
      *  attached to the batch, echoed back unchanged: this page holds decoded
      *  text and cannot recover the PTY byte count from it. */
     notifyOutputConsumed(bytes: number): void;
+    /** Open an OSC 8 web link in the system browser, never in the terminal view. */
+    openWebLink(url: string): void;
 }
 
 export interface TerminalHost {
@@ -100,6 +102,7 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
     if (!pageWindow) {
         throw new Error("terminal page has no window");
     }
+    const isMac = pageWindow.navigator.userAgent.includes("Mac");
     const pixelRatio: DevicePixelRatioController =
         createDevicePixelRatioController(pageWindow);
     let disposed = false;
@@ -178,23 +181,17 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
         // The host may replace this immediately after page load through
         // window.applyTheme(); these dark roles are the standalone fallback.
         theme: xtermTheme(activeTheme),
-        // SECURITY: terminal output is fully attacker-controlled — every byte
-        // here came off the remote PTY. xterm.js parses OSC 8 hyperlinks out of
-        // that stream, and with NO linkHandler configured its built-in default
-        // takes over on click: confirm() and then `window.open()` +
-        // `location.href = <the URI from the stream>`. That URI is unvalidated
-        // (javascript:, file:, https://attacker/...), and this page is the
-        // PRIVILEGED one — it carries the WebChannel bridge to C++. So a remote
-        // process printing one escape sequence gets a navigation primitive
-        // behind a single dialog.
-        //
-        // This page has no business opening anything: it is a terminal, not a
-        // browser. An explicit handler that does nothing removes the default
-        // entirely, so an OSC 8 link renders as ordinary underlined text and
-        // clicking it is inert. (TerminalPaneView.qml independently refuses the
-        // navigation and disables window.open — this is the layer that stops
-        // the dialog from ever being shown.)
-        linkHandler: { activate: () => {} },
+        // Never use xterm's default window.open() handler in this privileged
+        // page. Only a deliberate user gesture hands a URL to the native
+        // bridge, which independently validates it before opening the browser.
+        linkHandler: {
+            activate: (event, url) => {
+                if (!disposed && event.isTrusted && event.button === 0
+                    && (isMac ? event.metaKey : event.ctrlKey) && !term.hasSelection()) {
+                    bridge.openWebLink(url);
+                }
+            },
+        },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -357,7 +354,6 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
         }
         return copied;
     };
-    const isMac = pageWindow.navigator.userAgent.includes("Mac");
     term.attachCustomKeyEventHandler((event) => {
         if (event.type !== "keydown") {
             return true;

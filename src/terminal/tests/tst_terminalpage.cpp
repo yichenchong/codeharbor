@@ -46,6 +46,7 @@
 #include <QByteArray>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -717,6 +718,9 @@ constexpr auto kJsIsolatedTerminalCase = R"JS(
 class TstTerminalPage : public QObject {
     Q_OBJECT
 
+public slots:
+    void captureTerminalLink(const QUrl& url) { m_openedLinks.append(url); }
+
 private slots:
     void initTestCase();
     void cleanupTestCase();
@@ -754,6 +758,7 @@ private slots:
     // pane, because that path has an input-sniffing MouseArea over the whole
     // pane and a WebEngineView with a context menu of its own.
     void realMouseInputTravelsThroughTheQmlPane();
+    void oscWebLinksOpenOnlyOnModifiedClick();
     // The same promise under the OTHER mouse encoding. With ?1000h alone
     // xterm.js stays on its default X10 encoding, whose reports are BINARY data
     // rather than text and used to be dropped by the page outright.
@@ -790,6 +795,7 @@ private:
     std::unique_ptr<QQmlEngine> m_engine;
     std::unique_ptr<QObject> m_window;
     TerminalController* m_controller = nullptr;
+    QList<QUrl> m_openedLinks;
 };
 
 void TstTerminalPage::initTestCase()
@@ -1516,6 +1522,61 @@ void TstTerminalPage::copyShortcutReachesTheSystemClipboard()
                                        "side instead of the interrupt character")
                             .arg(sent.isEmpty() ? QStringLiteral("nothing")
                                                 : QString::fromLatin1(sent.toHex()))));
+}
+
+void TstTerminalPage::oscWebLinksOpenOnlyOnModifiedClick()
+{
+    auto* window = qobject_cast<QQuickWindow*>(m_window.get());
+    QVERIFY(window);
+    if (!QTest::qWaitForWindowExposed(window))
+        QSKIP("the window was never exposed");
+
+    QDesktopServices::setUrlHandler(QStringLiteral("https"), this, "captureTerminalLink");
+    QDesktopServices::setUrlHandler(QStringLiteral("file"), this, "captureTerminalLink");
+    const auto handlers = qScopeGuard([] {
+        QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    });
+    const auto resetScreen = qScopeGuard([&] {
+        m_controller->ingestOutput(QByteArrayLiteral("\x1b[?1000l\x1b[2J\x1b[H"));
+    });
+    m_controller->ingestOutput(QByteArrayLiteral(
+        "\x1b[?1000h\x1b[2J\x1b[H"
+        "\x1b]8;;https://example.test/pull/20\x07" "CH_LINK_PR_20" "\x1b]8;;\x07"));
+    QVERIFY(waitForJs(QString::fromLatin1(kJsScreenText), QStringLiteral("CH_LINK_PR_20"),
+                      kProbeTimeoutMs));
+
+    QCOMPARE(evalJs(QString::fromLatin1(kJsInstallInputSpy)), QStringLiteral("SPY"));
+    const QPoint reference(window->width() / 2, window->height() / 2 + 40);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, reference);
+    QVERIFY(waitForJs(QString::fromLatin1(kJsReadInputSpy), QStringLiteral("mousedown:0"),
+                      kProbeTimeoutMs));
+    const QStringList geometry =
+        evalJs(QString::fromLatin1(kJsGridGeometry)).split(QLatin1Char('|'));
+    QCOMPARE(geometry.size(), 6);
+    QVERIFY(m_controller->columns() > 0 && m_controller->rows() > 0);
+    const QPoint origin = reference + QPoint(geometry[2].toInt() - geometry[0].toInt(),
+                                              geometry[3].toInt() - geometry[1].toInt());
+    const QPoint link = origin + QPoint(3 * geometry[4].toInt() / m_controller->columns(),
+                                       geometry[5].toInt() / (2 * m_controller->rows()));
+    QTest::mouseMove(window, link);
+    QVERIFY(waitForJs(QStringLiteral("String(!!document.querySelector('.xterm-cursor-pointer'))"),
+                      QStringLiteral("true"), kProbeTimeoutMs));
+
+    // Qt's ControlModifier maps to Command on macOS and Control elsewhere.
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, link);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, link);
+    const QUrl expected(QStringLiteral("https://example.test/pull/20"));
+    QTRY_COMPARE(m_openedLinks, QList<QUrl>{expected});
+
+    // The native boundary must reject non-web URLs even when called directly,
+    // bypassing xterm's own OSC protocol filter.
+    auto* bridge = m_controller->parent()->findChild<ch::TerminalBridge*>();
+    QVERIFY(bridge);
+    bridge->openWebLink(QStringLiteral("file:///nonexistent"));
+    QCOMPARE(m_openedLinks, QList<QUrl>{expected});
+    QCOMPARE(evalJs(QStringLiteral("window.location.href")),
+             QStringLiteral("qrc:/codeharbor/web/terminal/index.html"));
 }
 
 // (12) REAL mouse input, from Qt, through the QML pane, into the page.
