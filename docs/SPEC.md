@@ -803,6 +803,12 @@ the session survives, the process running inside it keeps running, and the notic
 
 The pane's tmux session is created with mouse reporting on (§5.2), and that is deliberate: it is what lets the
 wheel scroll tmux's history and lets a program that asked for the mouse — vim, htop, and the like — receive it.
+An empty-history wheel scroll must not leave the pane in tmux copy mode with a
+`0/0` indicator intercepting keyboard input. A session-local `after-copy-mode`
+hook cancels `copy-mode -e` when history is empty; deliberate copy mode and
+mouse-drag selection remain available. The hook is refreshed on attach and does
+not alter server-wide mouse bindings.
+
 
 Reporting is NOT, however, allowed to take drag-selection away from the user. It used to: a plain drag went to
 tmux, tmux started its copy-mode highlight, and tmux's default `MouseDragEnd1Pane` binding

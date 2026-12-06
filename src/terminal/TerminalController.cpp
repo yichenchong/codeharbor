@@ -853,6 +853,15 @@ QString TerminalController::tmuxNewSessionCommand(const QString &target,
                                              + *variable.value));
     }
     command += QStringLiteral(" \\; set-option -t %1 mouse on").arg(sessionTarget);
+    // WheelUpPane uses copy-mode -e even with no history, leaving a frozen
+    // 0/0 screen. Cancel only that empty, auto-exiting scroll mode: ordinary
+    // keyboard copy mode and mouse-drag selection must still work. A session
+    // hook avoids changing the user's server-wide mouse bindings. Use a fixed
+    // array slot so reconnects replace our hook without replacing slot zero.
+    const QString emptyScrollHook = QStringLiteral(
+        "if-shell -F '#{&&:#{hook_flag_e},#{==:#{history_size},0}}' 'copy-mode -q'");
+    command += QStringLiteral(" \\; set-hook -t %1 'after-copy-mode[100]' %2")
+                   .arg(sessionTarget, tmuxShellQuote(emptyScrollHook));
     // SPEC 2.2's promise, defended against the user's own tmux configuration.
     // `destroy-unattached` destroys a session the moment its last client goes
     // away, and it is a SESSION option, so a global `set -g destroy-unattached
