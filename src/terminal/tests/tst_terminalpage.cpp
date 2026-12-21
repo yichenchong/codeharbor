@@ -2282,9 +2282,9 @@ void TstTerminalPage::livePaneRendersARealRemoteShell()
     QVERIFY(QMetaObject::invokeMethod(m_window.get(), "focusPane",
                                       Q_RETURN_ARG(QVariant, focused)));
     QVERIFY(focused.toBool());
-    // Qt::ControlModifier maps to Command on macOS.
+    // QTest's Meta modifier reaches WebEngine as Command on macOS.
 #ifdef Q_OS_MACOS
-    const QList<Qt::KeyboardModifiers> shortcuts{Qt::ControlModifier};
+    const QList<Qt::KeyboardModifiers> shortcuts{Qt::MetaModifier};
 #else
     const QList<Qt::KeyboardModifiers> shortcuts{Qt::ControlModifier,
                                                 Qt::ControlModifier | Qt::ShiftModifier};
