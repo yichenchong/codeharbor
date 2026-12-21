@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QColor>
 #include <QFont>
+#include <QFontDatabase>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFontMetricsF>
@@ -897,24 +898,23 @@ void TstMobileTerminal::theCursorIsFilledOnlyWhileThePaneOwnsTheKeyboard()
 void TstMobileTerminal::aFocusedCursorNeverRevealsConcealedText()
 {
     MobileTerminalView view;
-    QFont font;
-    font.setFamily(QStringLiteral("monospace"));
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPixelSize(16);
     view.setFont(font);
-    view.setSize(QSizeF(view.cellWidth() * 20.0, view.lineHeight() * 4.0));
+    view.setSize(QSizeF(view.cellWidth() * 20.5, view.lineHeight() * 4.5));
     view.setCursorFocused(true);
 
     VtScreen screen;
-    screen.resize(20, 4);
+    screen.resize(view.columns(), view.rows());
     view.setScreen(&screen);
+    // Compare against a concealed space with the same paint-run boundaries.
+    // Font backends need not rasterize a run of ordinary spaces identically
+    // to separate runs around a concealed cell.
+    screen.write(QByteArray("\x1b[8m \x1b[0m\r"));
     const QImage blank = paintOnce(view);
-
-    // SGR 8 conceals the glyph. Moving back over it must not reveal it through
-    // the cursor's otherwise independent glyph-redraw path.
     screen.write(QByteArray("\x1b[8mW\x1b[0m\r"));
     QCOMPARE(paintOnce(view), blank);
 
-    // The comparison is sensitive to the glyph, not merely to a failed draw.
     screen.write(QByteArray("W\r"));
     QVERIFY(paintOnce(view) != blank);
 }
@@ -924,12 +924,12 @@ void TstMobileTerminal::aFocusedCursorNeverRevealsConcealedText()
 void TstMobileTerminal::terminalGlyphPositionsDoNotDependOnInvisibleAttributeBoundaries()
 {
     MobileTerminalView view;
-    QFont font(QStringLiteral("monospace"));
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPixelSize(20);
     view.setFont(font);
-    view.setSize(QSizeF(view.cellWidth() * 12, view.lineHeight() * 2));
+    view.setSize(QSizeF(view.cellWidth() * 12.5, view.lineHeight() * 2.5));
     VtScreen uniform;
-    uniform.resize(12, 2);
+    uniform.resize(view.columns(), view.rows());
     uniform.write(QByteArray("\x1b[?25l"));
     view.setScreen(&uniform);
     const QImage blank = paintOnce(view);
@@ -938,7 +938,7 @@ void TstMobileTerminal::terminalGlyphPositionsDoNotDependOnInvisibleAttributeBou
     QVERIFY(continuous != blank);
 
     VtScreen split;
-    split.resize(12, 2);
+    split.resize(view.columns(), view.rows());
     split.write(QStringLiteral("\x1b[?25l\u05d0\x1b[5m\u05d1\x1b[25m\u05d2").toUtf8());
     view.setScreen(&split);
     QCOMPARE(paintOnce(view), continuous);
