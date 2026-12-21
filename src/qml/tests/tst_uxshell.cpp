@@ -3068,6 +3068,8 @@ void TstUxShell::splitHandleResizesRegionsFromTheKeyboard()
     Surface surface(splitHandleHarness(), QSize(900, 400), QString(), nullptr);
     QVERIFY2(surface.componentError().isEmpty(), qPrintable(surface.componentError()));
     QVERIFY(surface.expose());
+    surface.view.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&surface.view));
     settle();
 
     auto *split = qobject_cast<QQuickItem *>(surface.child(QStringLiteral("split")));
@@ -3100,27 +3102,26 @@ void TstUxShell::splitHandleResizesRegionsFromTheKeyboard()
              "the split handle does not take keyboard focus, so a region cannot be resized "
              "without a pointer");
 
+    // A resize is complete only after SplitView's polish has updated both
+    // neighbors and the handle has reported it for persistence. Waiting for
+    // geometry alone can send the next key into the same coalesced resize.
     QTest::keyClick(&surface.view, Qt::Key_Right);
-    settle(80);
+    QTRY_COMPARE(surface.root()->property("resizeCount").toInt(), 1);
     const qreal step = left->width() - leftWidth;
     QVERIFY2(step > 0, qPrintable(QStringLiteral("Right did not widen the left pane; it went from "
                                                  "%1 to %2").arg(leftWidth).arg(left->width())));
 
     QTest::keyClick(&surface.view, Qt::Key_Left);
-    settle(80);
+    QTRY_COMPARE(surface.root()->property("resizeCount").toInt(), 2);
     QVERIFY2(qAbs(left->width() - leftWidth) < 0.5,
              qPrintable(QStringLiteral("Left did not undo Right: %1 rather than %2")
                                 .arg(left->width()).arg(leftWidth)));
 
     QTest::keyClick(&surface.view, Qt::Key_PageDown);
-    settle(80);
+    QTRY_COMPARE(surface.root()->property("resizeCount").toInt(), 3);
     QVERIFY2(left->width() - leftWidth > step,
              qPrintable(QStringLiteral("Page Down takes no bigger step than an arrow: %1 against "
                                        "%2").arg(left->width() - leftWidth).arg(step)));
-
-    // Every key move is reported, which is what Main.qml persists region widths
-    // on: SplitView.resizing only ever describes a pointer drag.
-    QCOMPARE(surface.root()->property("resizeCount").toInt(), 3);
 
     // The second divider sits between the FILL pane and the right one. The fill
     // pane's preferred size is ignored by SplitView, so a resize there has to
@@ -3128,9 +3129,9 @@ void TstUxShell::splitHandleResizesRegionsFromTheKeyboard()
     // handle" would silently do nothing for.
     const qreal rightWidth = right->width();
     handles.at(1)->forceActiveFocus();
-    settle(60);
+    QTRY_VERIFY(handles.at(1)->hasActiveFocus());
     QTest::keyClick(&surface.view, Qt::Key_Right);
-    settle(80);
+    QTRY_COMPARE(surface.root()->property("resizeCount").toInt(), 4);
     QVERIFY2(right->width() < rightWidth,
              qPrintable(QStringLiteral("moving the divider beside the fill pane right did not "
                                        "shrink the right pane; it is still %1")

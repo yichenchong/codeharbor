@@ -412,7 +412,7 @@ void TstMobileTerminal::aSwipeScrollsAnAttachedTmuxThroughWheelReports()
              MobileTerminalSession::kMaxWheelNotchesPerGesture * 6);
 
     channel.clearWritten();
-    QVERIFY(session.sendMouseWheel(std::numeric_limits<int>::min(), 1, 1));
+    QVERIFY(session.sendMouseWheel((std::numeric_limits<int>::min)(), 1, 1));
     QCOMPARE(channel.written(),
              QByteArray("\x1b[Ma!!").repeated(
                  MobileTerminalSession::kMaxWheelNotchesPerGesture));

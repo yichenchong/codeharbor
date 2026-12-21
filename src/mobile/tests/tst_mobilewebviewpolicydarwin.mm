@@ -134,8 +134,12 @@ void MobileWebViewPolicyDarwinTest::nativePolicies()
     [root addSubview:view];
     const QUrl marker(QStringLiteral("about:blank#ch-policy-")
                       + QUuid::createUuid().toString(QUuid::WithoutBraces));
-    [view loadRequest:[NSURLRequest requestWithURL:marker.toNSURL()]];
-    QTRY_COMPARE(QString::fromNSString(view.URL.absoluteString), marker.toString());
+    // Use the same conversion as Qt's Darwin WebView backend. Opaque about:
+    // URLs may encode '#' as %23 instead of retaining a native fragment.
+    NSURL *nativeMarker = marker.toNSURL();
+    [view loadRequest:[NSURLRequest requestWithURL:nativeMarker]];
+    QTRY_COMPARE(QString::fromNSString(view.URL.absoluteString),
+                 QString::fromNSString(nativeMarker.absoluteString));
     auto adapter = ch::createMobileWebViewPolicyAdapter(&window, marker);
     ch::MobileWebViewPolicyResult status;
     QTRY_VERIFY(([&] {
@@ -185,6 +189,9 @@ void MobileWebViewPolicyDarwinTest::nativePolicies()
     QCOMPARE(original.unsafePolicyCalls, NSUInteger(0));
 
     __block WKNavigationActionPolicy result = WKNavigationActionPolicyCancel;
+    [delegate webView:view decidePolicyForNavigationAction:actionFor(nativeMarker.absoluteString)
+        decisionHandler:^(WKNavigationActionPolicy policy) { result = policy; }];
+    QCOMPARE(result, WKNavigationActionPolicyAllow);
     [delegate webView:view decidePolicyForNavigationAction:actionFor(@"about:blank")
         decisionHandler:^(WKNavigationActionPolicy policy) { result = policy; }];
     QCOMPARE(result, WKNavigationActionPolicyCancel);
@@ -197,7 +204,7 @@ void MobileWebViewPolicyDarwinTest::nativePolicies()
         decisionHandler:^(WKNavigationActionPolicy policy) { result = policy; }];
     QCOMPARE(result, WKNavigationActionPolicyAllow);
     // The internal marker ceases to be allowed after the first remote action.
-    [delegate webView:view decidePolicyForNavigationAction:actionFor(marker.toString().toNSString())
+    [delegate webView:view decidePolicyForNavigationAction:actionFor(nativeMarker.absoluteString)
         decisionHandler:^(WKNavigationActionPolicy policy) { result = policy; }];
     QCOMPARE(result, WKNavigationActionPolicyCancel);
     [delegate webView:view decidePolicyForNavigationResponse:responseFor(@"about:blank")
@@ -249,9 +256,10 @@ void MobileWebViewPolicyDarwinTest::nativePolicies()
     [root addSubview:pendingView];
     const QUrl pendingMarker(QStringLiteral("about:blank#ch-policy-")
                              + QUuid::createUuid().toString(QUuid::WithoutBraces));
-    [pendingView loadRequest:[NSURLRequest requestWithURL:pendingMarker.toNSURL()]];
+    NSURL *nativePendingMarker = pendingMarker.toNSURL();
+    [pendingView loadRequest:[NSURLRequest requestWithURL:nativePendingMarker]];
     QTRY_COMPARE(QString::fromNSString(pendingView.URL.absoluteString),
-                 pendingMarker.toString());
+                 QString::fromNSString(nativePendingMarker.absoluteString));
     auto pendingAdapter = ch::createMobileWebViewPolicyAdapter(&window, pendingMarker);
     QVERIFY(pendingAdapter->poll().state == ch::MobileWebViewPolicyState::Pending);
     QVERIFY(pendingView.UIDelegate);
@@ -269,7 +277,8 @@ void MobileWebViewPolicyDarwinTest::nativePolicies()
         forNavigationAction:actionFor(@"https://127.0.0.1:1/after-pending-disposal", true)
         windowFeatures:[WKWindowFeatures new]];
     QVERIFY(!pendingPopup);
-    QCOMPARE(QString::fromNSString(pendingView.lastRequestedURL), pendingMarker.toString());
+    QCOMPARE(QString::fromNSString(pendingView.lastRequestedURL),
+             QString::fromNSString(nativePendingMarker.absoluteString));
     [pendingView removeObserver:pendingView.navigationDelegate forKeyPath:@"estimatedProgress"];
     [pendingView removeObserver:pendingView.navigationDelegate forKeyPath:@"title"];
     pendingView.navigationDelegate = nil;

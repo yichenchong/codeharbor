@@ -5123,6 +5123,10 @@ void TstPaneIdentity::theMarkdownPageRendersADocumentFetchedFromTheInternalSchem
     auto *const browser = qobject_cast<QQuickItem *>(webViewIn(view));
     QVERIFY(window && browser);
     QVERIFY(QTest::qWaitForWindowExposed(window));
+    window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(window));
+    browser->forceActiveFocus();
+    QTRY_VERIFY(browser->hasActiveFocus());
     const auto contextPoint = [this, view, browser](const QString &selector,
                                                   bool selectText) {
         const QString script = QStringLiteral(
@@ -5142,7 +5146,10 @@ void TstPaneIdentity::theMarkdownPageRendersADocumentFetchedFromTheInternalSchem
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, contextPoint("h1", true));
     QObject *const menu = childNamed(view, QStringLiteral("markdownDocumentMenu"));
     QVERIFY(menu);
-    QTRY_VERIFY(menu->property("visible").toBool());
+    // visible becomes true before the menu has finished laying out/entering.
+    // Wait for opened before deriving a click position, especially when the
+    // link item has just changed from hidden (zero height) to visible.
+    QTRY_VERIFY(menu->property("opened").toBool());
     // The four supported operations are Copy, Copy link address, Copy image,
     // and Select all: no generated-page Save Page or View Source defaults.
     QCOMPARE(menu->property("count").toInt(), 4);
@@ -5161,7 +5168,7 @@ void TstPaneIdentity::theMarkdownPageRendersADocumentFetchedFromTheInternalSchem
     QTRY_VERIFY(!menu->property("visible").toBool());
 
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, contextPoint("a", false));
-    QTRY_VERIFY(menu->property("visible").toBool());
+    QTRY_VERIFY(menu->property("opened").toBool());
     QVERIFY(copyLink->isVisible());
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                       copyLink->mapToScene(
@@ -5171,13 +5178,13 @@ void TstPaneIdentity::theMarkdownPageRendersADocumentFetchedFromTheInternalSchem
     QTRY_VERIFY(!menu->property("visible").toBool());
 
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, contextPoint("h1", false));
-    QTRY_VERIFY(menu->property("visible").toBool());
+    QTRY_VERIFY(menu->property("opened").toBool());
     QVERIFY(selectAll->isEnabled());
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                       selectAll->mapToScene(
                           QPointF(selectAll->width() / 2, selectAll->height() / 2)).toPoint());
-    QVERIFY(evalJs(view, QStringLiteral("window.getSelection().toString()"))
-                .contains(QStringLiteral("The body of the document.")));
+    QVERIFY(waitForJs(view, QStringLiteral("window.getSelection().toString()"),
+                      QStringLiteral("The body of the document."), kPageLoadTimeoutMs));
 }
 
 // ---------------------------------------------------------------------------
