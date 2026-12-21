@@ -29,9 +29,8 @@ export type KeyAction =
      */
     | "copy-and-clear"
     /**
-     * Ours only in the sense that xterm must NOT consume it: the caller returns
-     * false WITHOUT preventDefault(), leaving the browser's native paste to
-     * fire so xterm's own Clipboard handler brackets the text.
+     * xterm must not consume the chord. The browser's paste event carries
+     * either text for xterm's clipboard handler or an image for upload.
      */
     | "paste";
 

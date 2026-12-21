@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QUrl>
 
 #include "TerminalBridge.h"
 #include "TerminalController.h"
@@ -236,6 +237,10 @@ public:
                             int cols,
                             int rows);
 
+    // Copy local files over SSH and report paths only after the whole drop is staged.
+    Q_INVOKABLE void stageDroppedFiles(ch::TerminalController* controller,
+                                       const QList<QUrl>& urls);
+
     // Release the pane's channel and cancel its pending resolution without
     // touching the remote tmux session or remembered attach authorization, so
     // a later attach() (or another client) finds the work still running.
@@ -273,6 +278,9 @@ public:
 
 signals:
     void workspaceReadyChanged();
+    void fileUploadStarted(ch::TerminalController* controller);
+    void filesStaged(ch::TerminalController* controller, const QString& paths,
+                     const QString& failure);
     // Attach failures and mid-session channel diagnostics, tagged with the pane
     // they belong to so one pane's failure is not reported on all of them.
     void error(ch::TerminalController* controller, const QString& message);
@@ -335,6 +343,12 @@ protected:
                          const QString& command);
 
 private:
+    void stageFiles(TerminalController* controller, const QList<QUrl>& urls,
+                    QByteArray image = {}, const QString& imageName = {});
+    void stageClipboardImage(TerminalController* controller, const QString& dataUrl);
+
+    QHash<TerminalController*, QObject*> m_fileUploads;
+
     struct Attachment {
         // Weak: the device is parented to the controller, so a pane destroyed
         // out from under us takes it along.

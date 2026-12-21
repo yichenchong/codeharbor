@@ -57,9 +57,12 @@ class TerminalController;
 // deliberately tiny and target-free. There is no attach, no kill, no
 // tmux-target or working-directory argument anywhere on it — a pane's remote
 // target is chosen by the QML host through ch::TerminalFactory, which the page
-// cannot see. The page can drive this pane's view and PTY (with bounded
-// geometry), and request an HTTP(S) URL in the system browser. It cannot
-// navigate the privileged terminal view or launch other URI schemes.
+// cannot see. What is left is the renderer's own view state (input bytes into
+// THIS pane's PTY, its geometry, its visibility, its mount handshake, and how
+// much output it has consumed). An image pasted into this pane can be staged
+// on its terminal host, but the page supplies the bytes, not a local clipboard
+// read request, remote path, or target. It can also request a validated
+// HTTP(S) URL in the system browser, never navigate the privileged view.
 
 class TerminalBridge : public QObject {
     Q_OBJECT
@@ -101,6 +104,7 @@ public slots:
     // Every chunk carries the generation observed when its input was queued.
     // False stops the remaining paste: a prefix may already have been sent.
     bool sendInput(const QString& data, quint64 generation);
+    void pasteClipboardImage(const QString& dataUrl, quint64 generation);
     // Input the RENDERER produced as raw bytes rather than as text, carried as
     // base64 in the QString a WebChannel slot can take.
     //
@@ -150,6 +154,7 @@ public slots:
     void ready(bool visible);
 
 signals:
+    void clipboardImagePasted(const QString& dataUrl);
     // ---- the TerminalHost callbacks (consumed by the page) ----
     // `bytes` is how many PTY bytes `data` was decoded from, to be echoed back
     // through notifyOutputConsumed() once the renderer has consumed it.

@@ -748,6 +748,8 @@ public:
 
 signals:
     void workspaceReadyChanged();
+    void fileUploadStarted(QObject *controller);
+    void filesStaged(QObject *controller, const QString &paths, const QString &failure);
     void error(QObject *controller, const QString &message);
     void targetResolved(QObject *controller, const QString &target);
     // The real factory reports this after an attach it discovers CREATED the

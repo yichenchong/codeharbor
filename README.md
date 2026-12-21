@@ -334,6 +334,14 @@ A few things worth knowing about the shipped client:
   selected — which clears the selection, so the next `Ctrl+C` interrupts as usual.
   (On macOS `Ctrl+C` is always the interrupt.) Paste with `Ctrl+V` (`⌘V`),
   `Ctrl+Shift+V`, or the right-click menu.
+- **Drop local files or images onto a connected desktop terminal** to copy them
+  into private temporary directories under `/tmp` on the terminal host. When
+  the copy finishes, CodeHarbor pastes the absolute paths into that terminal
+  without pressing Enter. Filenames are made safe to paste as shell words.
+  The copies remain available according to the host's `/tmp` cleanup policy.
+- **Paste a clipboard image** with the usual terminal paste shortcut or the
+  right-click menu to copy it to the same temporary storage and insert its path.
+  Clipboard images can be up to 16 MiB. Text on the clipboard still pastes as text.
 - **Hold Shift and drag to give the mouse to the program** (**Option and drag** on
   macOS). Each tmux session has mouse reporting on, so that is how vim, htop or
   lazygit see clicks and drags. The wheel is never taken away: it always scrolls

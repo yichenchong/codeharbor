@@ -1,9 +1,15 @@
 #include "TerminalFactory.h"
 
+#include <QBuffer>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QTimer>
+#include <QUuid>
+
+#include <functional>
 
 #include <utility>
 
@@ -46,6 +52,150 @@ constexpr int kDefaultRows = 24;
 // one-shot object is reclaimed regardless.
 constexpr int kKillWatchdogMs = 30000;
 
+// Upload over exec, never the interactive PTY. The remote reader consumes
+// exactly the announced length and confirms the file before its path is used.
+class TerminalFileUpload final : public QObject {
+public:
+    using Completion = std::function<void(const QString&, const QString&)>;
+
+    TerminalFileUpload(ch::SshConnectionPool* pool, ch::TerminalController* controller,
+                       QList<QUrl> urls, QByteArray image, QString imageName,
+                       Completion completion)
+        : QObject(controller), m_channel(pool), m_urls(std::move(urls)),
+          m_imageName(std::move(imageName)), m_complete(std::move(completion))
+    {
+        if (!m_imageName.isEmpty()) {
+            m_image.setData(std::move(image));
+            m_source = &m_image;
+        }
+        m_step.setSingleShot(true);
+        m_timeout.setSingleShot(true);
+        m_timeout.setInterval(30000);
+        connect(&m_step, &QTimer::timeout, this, [this] { step(); });
+        connect(&m_timeout, &QTimer::timeout, this, [this] { fail(); });
+        connect(controller, &ch::TerminalController::transportChanged, this, [this] { fail(); });
+        connect(controller, &ch::TerminalController::stateChanged, this, [this] { fail(); });
+        connect(&m_channel, &QIODevice::readyRead, this, [this] {
+            m_reply += m_channel.read(4 - m_reply.size());
+            if (!QByteArrayLiteral("ok\n").startsWith(m_reply))
+                fail();
+        });
+        connect(&m_channel, &QIODevice::readChannelFinished, this, [this] {
+            if (m_done)
+                return;
+            if (m_remaining != 0 || m_reply != QByteArrayLiteral("ok\n")) {
+                fail();
+                return;
+            }
+            m_paths.append(m_remotePath);
+            m_source->close();
+            ++m_index;
+            m_step.start(0);
+        });
+    }
+
+    ~TerminalFileUpload() override { disconnect(&m_channel, nullptr, this, nullptr); }
+
+    void start() { m_step.start(0); }
+
+private:
+    void step()
+    {
+        if (!m_source->isOpen()) {
+            if (m_channel.isOpen())
+                m_channel.closeChannel();
+            if (m_index == (m_imageName.isEmpty() ? m_urls.size() : 1)) {
+                finish(m_paths.join(u' '), {});
+                return;
+            }
+            QString name = m_imageName;
+            if (m_source == &m_file) {
+                const QFileInfo info(m_urls.at(m_index).toLocalFile());
+                name = info.fileName();
+                if (!info.isFile()) {
+                    finish({}, ch::TerminalFactory::tr("Could not read the file: %1").arg(name));
+                    return;
+                }
+                m_file.setFileName(info.filePath());
+            }
+            if (!m_source->open(QIODevice::ReadOnly)) {
+                finish({}, ch::TerminalFactory::tr("Could not read the file: %1").arg(name));
+                return;
+            }
+            m_remaining = m_source->size();
+            // The path must work as an unquoted shell word and as plain text in
+            // an agent prompt. Never let a filename introduce terminal controls.
+            for (qsizetype i = 0; i < name.size(); ++i) {
+                const QChar c = name.at(i);
+                if (!((c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z')
+                      || (c >= u'0' && c <= u'9') || c == u'.' || c == u'_' || c == u'-'))
+                    name[i] = u'_';
+            }
+            const QString dir = QStringLiteral("/tmp/codeharbor-drop-")
+                                + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            m_remotePath = dir + u'/' + name;
+            const QString script = QStringLiteral(
+                "umask 077; mkdir %1 || exit 1; "
+                "trap 'rm -f %2; rmdir %1' 0; "
+                "head -c %3 > %2 && [ \"$(wc -c < %2)\" -eq %3 ] || exit 1; "
+                "trap - 0; printf 'ok\\n'")
+                .arg(dir, m_remotePath, QString::number(m_remaining));
+            m_reply.clear();
+            if (!m_channel.startExec(QStringLiteral("sh -c ") + shellSingleQuote(script))) {
+                fail();
+                return;
+            }
+            m_timeout.start();
+        }
+
+        if (m_remaining == 0)
+            return; // Wait for the remote confirmation, including for empty files.
+        char chunk[64 * 1024];
+        const qint64 count = m_source->read(chunk, qMin<qint64>(sizeof(chunk), m_remaining));
+        if (count <= 0 || m_channel.write(chunk, count) != count) {
+            fail();
+            return;
+        }
+        m_remaining -= count;
+        m_timeout.start();
+        if (m_remaining > 0)
+            m_step.start(0);
+    }
+
+    void fail()
+    {
+        finish({}, ch::TerminalFactory::tr("Could not finish copying the files to the "
+                                           "terminal host. No paths were pasted."));
+    }
+
+    void finish(const QString& paths, const QString& failure)
+    {
+        if (m_done)
+            return;
+        m_done = true;
+        m_step.stop();
+        m_timeout.stop();
+        deleteLater(); // May be inside the SSH channel's read pump.
+        m_complete(paths, failure);
+    }
+
+    ch::SshChannelDevice m_channel;
+    QTimer m_step;
+    QTimer m_timeout;
+    QFile m_file;
+    QBuffer m_image;
+    QIODevice* m_source = &m_file;
+    QList<QUrl> m_urls;
+    QString m_imageName;
+    Completion m_complete;
+    QStringList m_paths;
+    QString m_remotePath;
+    QByteArray m_reply;
+    qsizetype m_index = 0;
+    qint64 m_remaining = 0;
+    bool m_done = false;
+};
+
 QString resolutionKey(const QString& kind, const QString& devSessionId, const QString& identity)
 {
     // Length-frame opaque values, and namespace the addressing modes. Neither
@@ -66,6 +216,74 @@ namespace ch {
 TerminalFactory::TerminalFactory(SshConnectionPool* pool, QObject* parent)
     : QObject(parent), m_pool(pool)
 {
+}
+
+void TerminalFactory::stageDroppedFiles(TerminalController* controller, const QList<QUrl>& urls)
+{
+    for (const QUrl& url : urls) {
+        if (!url.isLocalFile()) {
+            emit filesStaged(controller, {}, tr("Only local files can be dropped."));
+            return;
+        }
+    }
+    stageFiles(controller, urls);
+}
+
+void TerminalFactory::stageClipboardImage(TerminalController* controller, const QString& dataUrl)
+{
+    constexpr auto kMaxImageBytes = 16 * 1024 * 1024;
+    constexpr auto kMaxBase64 = (kMaxImageBytes + 2) / 3 * 4;
+    const auto comma = dataUrl.indexOf(u',');
+    const QStringView header(dataUrl.constData(), qMax<qsizetype>(0, comma));
+    QString extension;
+    if (header == u"data:image/png;base64")
+        extension = QStringLiteral("png");
+    else if (header == u"data:image/jpeg;base64")
+        extension = QStringLiteral("jpg");
+    else if (header == u"data:image/webp;base64")
+        extension = QStringLiteral("webp");
+    else if (header == u"data:image/gif;base64")
+        extension = QStringLiteral("gif");
+
+    if (!extension.isEmpty() && dataUrl.size() - comma - 1 <= kMaxBase64) {
+        auto image = QByteArray::fromBase64Encoding(QStringView(dataUrl).sliced(comma + 1).toLatin1(),
+                                                    QByteArray::AbortOnBase64DecodingErrors);
+        if (image && !image.decoded.isEmpty() && image.decoded.size() <= kMaxImageBytes) {
+            stageFiles(controller, {}, std::move(image.decoded),
+                       QStringLiteral("clipboard.") + extension);
+            return;
+        }
+    }
+    emit error(controller, tr("Could not read the clipboard image. Supported formats: "
+                              "PNG, JPEG, WebP and GIF, up to 16 MiB."));
+}
+
+void TerminalFactory::stageFiles(TerminalController* controller, const QList<QUrl>& urls,
+                                 QByteArray image, const QString& imageName)
+{
+    if (!controller || controller->state() != TerminalState::Ready || !connected()) {
+        emit error(controller, tr("Connect the terminal before copying files."));
+        return;
+    }
+    if (m_fileUploads.contains(controller)) {
+        emit error(controller, tr("Wait for the current file copy to finish."));
+        return;
+    }
+    const QPointer<TerminalFactory> factory(this);
+    auto* upload = new TerminalFileUpload(m_pool, controller, urls, std::move(image), imageName,
+        [factory, controller](const QString& paths, const QString& failure) {
+            if (factory) {
+                factory->m_fileUploads.remove(controller);
+                emit factory->filesStaged(controller, paths, failure);
+            }
+        });
+    m_fileUploads.insert(controller, upload);
+    connect(upload, &QObject::destroyed, this, [this, controller, upload] {
+        if (m_fileUploads.value(controller) == upload)
+            m_fileUploads.remove(controller);
+    });
+    upload->start();
+    emit fileUploadStarted(controller);
 }
 
 TerminalController* TerminalFactory::create(QObject* owner)
@@ -142,6 +360,10 @@ TerminalBridge* TerminalFactory::createBridge(TerminalController* controller, QO
         return nullptr;
     auto* bridge = new TerminalBridge(controller, owner ? owner : controller);
     const QPointer<TerminalController> pane(controller);
+    connect(bridge, &TerminalBridge::clipboardImagePasted, this, [this, pane](const QString& dataUrl) {
+        if (pane)
+            stageClipboardImage(pane, dataUrl);
+    });
     connect(bridge, &TerminalBridge::inputRejected, this, [this, pane]() {
         if (pane)
             emit error(pane,
