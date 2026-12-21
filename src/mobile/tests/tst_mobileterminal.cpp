@@ -5,6 +5,8 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QCoreApplication>
+#include <QDir>
+#include <QScopeGuard>
 #include <QEvent>
 #include <QFontMetricsF>
 #include <QIODevice>
@@ -926,7 +928,23 @@ void TstMobileTerminal::terminalGlyphPositionsDoNotDependOnInvisibleAttributeBou
     // A fixed system font need not contain Hebrew (the Windows offscreen
     // paint path did not draw these glyphs with that font). Pick an installed
     // face with native coverage so this actually tests bidi rasterization.
-    const QStringList families = QFontDatabase::families(QFontDatabase::Hebrew);
+    QStringList families = QFontDatabase::families(QFontDatabase::Hebrew);
+#ifdef Q_OS_WIN
+    // The Windows offscreen plugin uses FreeType's Qt font directory, not
+    // the Windows system font catalogue. Register the Windows font explicitly.
+    int registeredFont = -1;
+    const auto removeFont = qScopeGuard([&] {
+        if (registeredFont != -1)
+            QFontDatabase::removeApplicationFont(registeredFont);
+    });
+    if (families.isEmpty()) {
+        const QDir windows(qEnvironmentVariable("WINDIR", QStringLiteral("C:/Windows")));
+        const QString path = windows.filePath(QStringLiteral("Fonts/arial.ttf"));
+        registeredFont = QFontDatabase::addApplicationFont(path);
+        QVERIFY2(registeredFont != -1, qPrintable(path));
+        families = QFontDatabase::applicationFontFamilies(registeredFont);
+    }
+#endif
     QVERIFY2(!families.isEmpty(), "This rendering test requires a font with Hebrew glyphs");
     QFont font(families.first());
     font.setPixelSize(20);
