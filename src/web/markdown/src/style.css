@@ -101,7 +101,7 @@ body {
 .ch-markdown ul,
 .ch-markdown ol,
 .ch-markdown blockquote,
-.ch-markdown table,
+.ch-markdown .ch-markdown-table-scroll,
 .ch-markdown pre,
 .ch-markdown details { margin: 0 0 1em; }
 .ch-markdown a { color: var(--ch-accent); text-decoration: underline; text-decoration-thickness: .08em; }
@@ -176,12 +176,15 @@ body {
 .ch-markdown li > ul,
 .ch-markdown li > ol { margin-top: .25em; margin-bottom: 0; }
 .ch-markdown hr { border: 0; border-top: 1px solid var(--ch-border); margin: 1.5em 0; }
+/* Keep the table's native layout inside a pane-width scroll box. Applying
+   overflow to a blockified table lets its anonymous table shrink and wrap
+   the columns instead of creating horizontal overflow. */
+.ch-markdown-table-scroll {
+    overflow-x: auto;
+}
 .ch-markdown table {
     border-collapse: collapse;
     width: max-content;
-    max-width: 100%;
-    overflow: auto;
-    display: block;
 }
 .ch-markdown th,
 .ch-markdown td {
