@@ -14,6 +14,7 @@ target_include_directories(ch_terminal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # adapterless "generic" harness — it is the only place that knows both a pane's
 # terminal_panes row id and the PTY channel its output arrives on.
 target_link_libraries(ch_terminal PUBLIC Qt6::Core ch_agent ch_models ch_persistence ch_ssh)
+target_link_libraries(ch_terminal PRIVATE Qt6::Gui)
 
 # CODEHARBOR_BUILD_DESKTOP as well as CODEHARBOR_BUILD_TESTS: this directory's
 # test targets link ch_viewers and codeharbor_qmlplugin BY NAME - they drive the

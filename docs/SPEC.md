@@ -817,6 +817,7 @@ hands the mouse to the program:
 | Left drag | The application | Makes a local selection in xterm.js. It stays until it is replaced or the user types, and nothing is copied automatically. |
 | Shift+drag (Option+drag on macOS) | The remote program | Reported as an ordinary drag, which is how a full-screen program's mouse handling is reached. |
 | Left click | The application | Places the local selection anchor. A click with the modifier is reported to the program, which is how you hit a button in a full-screen program. |
+| Ctrl+click (⌘+click on macOS) on an OSC 8 link | The application | Opens the link in the system browser. Only absolute HTTP(S) URLs without credentials are accepted. The privileged terminal page never navigates or opens a window. |
 | Double click, triple click | The application | Selects a word or a line locally. Hold the modifier to report the press to the program instead, so tmux's own word/line selection remains available. |
 | Right click | The application | Never reported to the remote side. It opens CodeHarbor's own menu — see below. |
 | Middle click | The remote program | Reported like any other button. Inside tmux that pastes tmux's own most recent copy, which is not the system clipboard. |
