@@ -49,6 +49,7 @@ export interface TerminalBridge {
     readonly inputGeneration: number;
     /** Completion reports whether the entire chunk reached that same PTY. */
     sendInput(data: string, generation: number, done: (accepted: boolean) => void): void;
+    pasteClipboardImage(dataUrl: string, generation: number): void;
     /** Forward input the terminal produced as raw BYTES rather than text, with
      *  `base64` decoding to those exact bytes (SPEC 5.1). xterm emits a mouse
      *  report this way when the negotiated encoding is the default X10 one,
@@ -357,6 +358,13 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
         }
         return copied;
     };
+    const tryBrowserPaste = (): boolean => {
+        try {
+            return element.ownerDocument.execCommand("paste");
+        } catch {
+            return false;
+        }
+    };
     const isMac = pageWindow.navigator.userAgent.includes("Mac");
     term.attachCustomKeyEventHandler((event) => {
         if (event.type !== "keydown") {
@@ -372,16 +380,12 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
             return true;
         }
         if (action === "paste") {
-            // Returning false is the WHOLE mechanism, and preventDefault() must
-            // NOT be called here. xterm's own key handling would turn Ctrl+V
-            // into the 0x16 control byte and preventDefault() the event, which
-            // suppresses the browser's native paste. Bailing out before that
-            // leaves Chromium's default action intact, so the trusted `paste`
-            // ClipboardEvent still fires on the helper textarea and xterm's own
-            // Clipboard handler receives it. THAT handler - not this one - adds
-            // bracketed-paste markers when the remote application asked for
-            // them, and keeps X11 middle-click paste working. Reading
-            // navigator.clipboard here instead would lose both.
+            // Chromium treats Ctrl+Shift+V as plain-text-only. Use the same
+            // full paste command as the menu so this alias also carries images.
+            if (event.shiftKey && tryBrowserPaste())
+                event.preventDefault();
+            // Otherwise, let Chromium fire its native paste event. Returning
+            // false keeps xterm from consuming Ctrl+V as a remote control byte.
             return false;
         }
         copySelection();
@@ -397,6 +401,40 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
         event.preventDefault();
         return false;
     });
+    // Capture only image-only pastes before xterm's text listener sees them.
+    // Read the event's file, not the global clipboard: this also handles the
+    // native paste event dispatched by the right-click menu's paste command.
+    const pasteImage = (event: ClipboardEvent): void => {
+        const data = event.clipboardData;
+        if (!event.isTrusted || !data)
+            return;
+        let image: File | undefined;
+        for (const file of data.files) {
+            if (file.type.startsWith("image/")) {
+                image = file;
+                break;
+            }
+        }
+        if (!image || data.getData("text/plain"))
+            return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const generation = inputGeneration;
+        const submit = (result: string): void => {
+            if (!disposed && inputGeneration === generation)
+                bridge.pasteClipboardImage(result, generation);
+        };
+        // Bound the data URL before allocating or sending it over WebChannel.
+        if (image.size > 16 * 1024 * 1024) {
+            submit("");
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => submit(typeof reader.result === "string" ? reader.result : "");
+        reader.onerror = () => submit("");
+        reader.readAsDataURL(image);
+    };
+    surface.addEventListener("paste", pasteImage, true);
     term.onData((data) => input.write(data));
     // WHY THERE ARE TWO ROUTES OUT OF THE EMULATOR. xterm emits a mouse report
     // as ordinary data when the negotiated encoding is SGR (`?1006h`), and as a
@@ -568,6 +606,7 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
         applyTheme?: (roles: unknown) => void;
         codeharborSetTerminalPreferences?: (fontPoints: number, pixelRatio: number) => void;
         codeharborFocusTerminal?: () => void;
+        codeharborPastePaths?: (paths: string, generation: number) => boolean;
         codeharborTerminalDiagnostics?: () => Record<string, unknown>;
     };
     const pageApi = pageWindow as TerminalPageApi;
@@ -652,13 +691,7 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
             // Focus first: the command applies to whatever is focused, and the
             // menu's own button was focused while the menu was open.
             focusTerminal();
-            let pasted = false;
-            try {
-                pasted = element.ownerDocument.execCommand("paste");
-            } catch {
-                pasted = false;
-            }
-            if (pasted) {
+            if (tryBrowserPaste()) {
                 return;
             }
             // The embedder refused. Reading the clipboard directly is the only
@@ -755,6 +788,13 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
     pageApi.applyTheme = applyPageTheme;
     pageApi.codeharborSetTerminalPreferences = applyPagePreferences;
     pageApi.codeharborFocusTerminal = focusTerminal;
+    const pastePaths = (paths: string, generation: number): boolean => {
+        if (disposed || generation !== inputGeneration)
+            return false;
+        term.paste(paths);
+        return true;
+    };
+    pageApi.codeharborPastePaths = pastePaths;
     pageApi.codeharborTerminalDiagnostics = terminalDiagnostics;
 
 
@@ -807,6 +847,9 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
             if (pageApi.codeharborFocusTerminal === focusTerminal) {
                 delete pageApi.codeharborFocusTerminal;
             }
+            if (pageApi.codeharborPastePaths === pastePaths) {
+                delete pageApi.codeharborPastePaths;
+            }
             if (pageApi.codeharborTerminalDiagnostics === terminalDiagnostics) {
                 delete pageApi.codeharborTerminalDiagnostics;
             }
@@ -820,6 +863,7 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
             element.ownerDocument.removeEventListener("visibilitychange", reportVisibility);
             stopFollowingMotion();
             surface.removeEventListener("contextmenu", openTerminalMenu, true);
+            surface.removeEventListener("paste", pasteImage, true);
             for (const type of ["mousedown", "mouseup", "auxclick"] as const) {
                 surface.removeEventListener(type, swallowRightButton, true);
             }

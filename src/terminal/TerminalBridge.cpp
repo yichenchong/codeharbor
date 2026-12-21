@@ -93,6 +93,12 @@ bool TerminalBridge::sendInput(const QString& data, quint64 generation)
     return false;
 }
 
+void TerminalBridge::pasteClipboardImage(const QString& dataUrl, quint64 generation)
+{
+    if (m_controller && generation == m_inputGeneration)
+        emit clipboardImagePasted(dataUrl);
+}
+
 bool TerminalBridge::sendBinaryInput(const QString& base64, quint64 generation)
 {
     if (!m_controller)

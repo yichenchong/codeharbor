@@ -48,6 +48,10 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFile>
+#include <QMimeData>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1368,6 +1372,22 @@ void TstTerminalPage::pasteFromTheMenuReachesTheRemoteSide()
              qPrintable(QStringLiteral("choosing Paste sent %1 to the remote side, which does "
                                        "not contain the clipboard's text")
                             .arg(sent.isEmpty() ? QStringLiteral("nothing") : sent)));
+#ifndef Q_OS_MACOS
+    auto* window = qobject_cast<QQuickWindow*>(m_window.get());
+    QVERIFY(window);
+    QVariant focused;
+    QVERIFY(QMetaObject::invokeMethod(m_window.get(), "focusPane",
+                                      Q_RETURN_ARG(QVariant, focused)));
+    QVERIFY(focused.toBool());
+    QVERIFY(waitForJs(QStringLiteral(
+        "window.codeharborFocusTerminal();"
+        "window.codeharborTerminalDiagnostics().inputFocused ? 'FOCUSED' : 'WAIT'"),
+        QStringLiteral("FOCUSED"), kProbeTimeoutMs));
+    const QByteArray shortcutMarker("codeharbor-shift-paste-text");
+    clipboard->setText(QString::fromLatin1(shortcutMarker));
+    QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(QTest::qWaitFor([&] { return transport.data().contains(shortcutMarker); }, 5000));
+#endif
     // Choosing an item closes the menu; nothing else here does.
     QVERIFY2(evalJs(QString::fromLatin1(kJsMenuState)).startsWith(QStringLiteral("menu=0")),
              "the menu stayed open after Paste was chosen");
@@ -2180,6 +2200,123 @@ void TstTerminalPage::livePaneRendersARealRemoteShell()
     QVERIFY2(pasteUntilScreenContains(sizeProbe, expected, 60000),
              qPrintable(QStringLiteral("the remote PTY never reported %1").arg(expected)));
     qInfo().noquote() << "remote tmux client size matches the renderer:" << expected;
+
+    // Deliver a desktop URL drop to the same Qt window that hosts Chromium.
+    // The test shell reads the pasted arguments only when we send Enter.
+    auto* window = qobject_cast<QQuickWindow*>(m_window.get());
+    QVERIFY(window);
+    QTemporaryDir dropped;
+    QVERIFY(dropped.isValid());
+    const QString textPath = dropped.filePath(QStringLiteral("source note.txt"));
+    const QString imagePath = dropped.filePath(QStringLiteral("image.png"));
+    const QString emptyPath = dropped.filePath(QStringLiteral("empty.txt"));
+    const QByteArray png = QByteArray::fromBase64(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
+    auto writeLocal = [](const QString& path, const QByteArray& bytes) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    QVERIFY(writeLocal(textPath, "drop-file-data"));
+    QVERIFY(writeLocal(imagePath, png));
+    QVERIFY(writeLocal(emptyPath, ""));
+
+    QVERIFY(pasteUntilScreenContains(
+        QStringLiteral("ch_drop_probe() { for f do "
+                       "printf 'CHFILE=%s\\n' \"${f##*/}\"; "
+                       "od -An -v -tx1 \"$f\"; "
+                       "rm -f \"$f\"; rmdir \"${f%/*}\"; done; "
+                       "printf 'CHDROP_%s\\n' DONE; }; printf 'CHDROP_%s\\n' READY"),
+        QStringLiteral("CHDROP_READY"), kProbeTimeoutMs));
+    QCOMPARE(evalJs(QStringLiteral(
+        "window.codeharborPastePaths('ch_drop_probe ',"
+        "window.codeharborTerminalDiagnostics().inputGeneration) ? 'PASTED' : 'NO'")),
+        QStringLiteral("PASTED"));
+
+    auto dropUrls = [window](const QList<QUrl>& urls) {
+        QMimeData mime;
+        mime.setUrls(urls);
+        const QPoint pos(window->width() / 2, window->height() / 2);
+        QDragEnterEvent enter(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &enter);
+        QDropEvent drop(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &drop);
+        return drop.isAccepted() && drop.dropAction() == Qt::CopyAction;
+    };
+    QSignalSpy staged(&m_factory, &TerminalFactory::filesStaged);
+    QVERIFY(dropUrls({QUrl::fromLocalFile(textPath), QUrl::fromLocalFile(imagePath),
+                      QUrl::fromLocalFile(emptyPath)}));
+    QTRY_COMPARE_WITH_TIMEOUT(staged.size(), 1, kProbeTimeoutMs);
+    QVERIFY2(staged.at(0).at(2).toString().isEmpty(),
+             qPrintable(staged.at(0).at(2).toString()));
+    QVERIFY(waitForJs(QString::fromLatin1(kJsScreenText), QStringLiteral("/empty.txt"),
+                      kProbeTimeoutMs));
+    QVERIFY(!evalJs(QString::fromLatin1(kJsScreenText)).contains(QStringLiteral("CHDROP_DONE")));
+    QCOMPARE(evalJs(QString::fromLatin1(kJsPressEnter)), QStringLiteral("SENT"));
+    QVERIFY(waitForJs(QString::fromLatin1(kJsScreenText), QStringLiteral("CHDROP_DONE"),
+                      kProbeTimeoutMs));
+    const QString dropScreen = evalJs(QString::fromLatin1(kJsScreenText));
+    QVERIFY(dropScreen.contains(QStringLiteral("CHFILE=source_note.txt")));
+    QVERIFY(dropScreen.contains(QStringLiteral("64 72 6f 70 2d 66 69 6c 65 2d 64 61 74 61")));
+    QVERIFY(dropScreen.contains(QStringLiteral("CHFILE=image.png")));
+    for (qsizetype offset = 0; offset < png.size(); offset += 16) {
+        const QString hex = QString::fromLatin1(png.mid(offset, 16).toHex(' '));
+        QVERIFY2(dropScreen.contains(hex), qPrintable(dropScreen));
+    }
+    QVERIFY(dropScreen.contains(QStringLiteral("CHFILE=empty.txt")));
+
+    QVERIFY(dropUrls({QUrl::fromLocalFile(dropped.path())}));
+    QTRY_COMPARE_WITH_TIMEOUT(staged.size(), 2, kProbeTimeoutMs);
+    QVERIFY(staged.at(1).at(1).toString().isEmpty());
+    QVERIFY(staged.at(1).at(2).toString().contains(QStringLiteral("Could not read")));
+
+    QImage clipboardImage(2, 2, QImage::Format_RGB32);
+    clipboardImage.fill(Qt::red);
+    QGuiApplication::clipboard()->setImage(clipboardImage);
+
+    QVERIFY(pasteUntilScreenContains(
+        QStringLiteral("ch_clip_probe() { "
+                       "printf 'CHCLIP_%s ' \"$1\"; od -An -N 8 -tx1 \"$2\"; "
+                       "rm -f \"$2\"; rmdir \"${2%/*}\"; }; printf 'CHCLIP_%s\\n' READY"),
+        QStringLiteral("CHCLIP_READY"), kProbeTimeoutMs));
+    QVariant focused;
+    QVERIFY(QMetaObject::invokeMethod(m_window.get(), "focusPane",
+                                      Q_RETURN_ARG(QVariant, focused)));
+    QVERIFY(focused.toBool());
+    // Qt::ControlModifier maps to Command on macOS.
+#ifdef Q_OS_MACOS
+    const QList<Qt::KeyboardModifiers> shortcuts{Qt::ControlModifier};
+#else
+    const QList<Qt::KeyboardModifiers> shortcuts{Qt::ControlModifier,
+                                                Qt::ControlModifier | Qt::ShiftModifier};
+#endif
+    for (qsizetype i = 0; i <= shortcuts.size(); ++i) {
+        const qsizetype previousUploads = staged.size();
+        QCOMPARE(evalJs(QStringLiteral(
+            "window.codeharborFocusTerminal();"
+            "window.codeharborPastePaths('ch_clip_probe %1 ',"
+            "window.codeharborTerminalDiagnostics().inputGeneration) ? 'PASTED' : 'NO'").arg(i)),
+            QStringLiteral("PASTED"));
+        if (i < shortcuts.size()) {
+            QTest::keyClick(window, Qt::Key_V, shortcuts.at(i));
+        } else {
+            QVERIFY(openTerminalMenu().startsWith(QStringLiteral("menu=1")));
+            QCOMPARE(evalJs(QString::fromLatin1(kJsChoosePaste)), QStringLiteral("CHOSEN"));
+        }
+        QVERIFY2(QTest::qWaitFor([&] { return staged.size() > previousUploads; }, 5000),
+                 qPrintable(QStringLiteral("clipboard gesture %1 did not upload").arg(i)));
+        const auto result = staged.constLast();
+        QVERIFY2(result.at(2).toString().isEmpty(), qPrintable(result.at(2).toString()));
+        const QString path = result.at(1).toString();
+        QVERIFY(path.endsWith(QStringLiteral("/clipboard.png")));
+        QVERIFY2(QTest::qWaitFor([&] {
+            return evalJs(QString::fromLatin1(kJsScreenText)).remove(u'\n').contains(path);
+        }, 5000), qPrintable(evalJs(QString::fromLatin1(kJsScreenText))));
+        const QString marker = QStringLiteral("CHCLIP_%1").arg(i);
+        QVERIFY(!evalJs(QString::fromLatin1(kJsScreenText)).contains(marker));
+        QCOMPARE(evalJs(QString::fromLatin1(kJsPressEnter)), QStringLiteral("SENT"));
+        QVERIFY(waitForJs(QString::fromLatin1(kJsScreenText),
+                          marker + QStringLiteral("  89 50 4e 47 0d 0a 1a 0a"), kProbeTimeoutMs));
+    }
 
     // Leave nothing running on the fixture: the pane's own kill path, then the
     // rows it was built from.

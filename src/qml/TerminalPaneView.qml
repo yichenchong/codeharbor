@@ -296,6 +296,21 @@ Rectangle {
     property int rendererLoadSerial: 0
     property int rendererProbeRemaining: 0
     property bool rendererProbeInFlight: false
+    property bool fileUploadPending: false
+
+    function pasteStagedPaths(paths) {
+        if (!pane.rendererReady || !viewLoader.item) {
+            pane.statusText = qsTr("Files copied, but the terminal could not paste their paths: %1").arg(paths)
+            return
+        }
+        const script = "typeof window.codeharborPastePaths === 'function' && "
+            + "window.codeharborPastePaths(" + JSON.stringify(paths) + ", "
+            + Number(pane.bridge.inputGeneration) + ")"
+        viewLoader.item.runJavaScript(script, function(pasted) {
+            if (!pasted)
+                pane.statusText = qsTr("Files copied, but the terminal could not paste their paths: %1").arg(paths)
+        })
+    }
 
     Timer {
         interval: 50
@@ -730,6 +745,21 @@ Rectangle {
         function onError(controller, message) {
             if (controller === pane.controller)
                 pane.statusText = message
+        }
+        function onFileUploadStarted(controller) {
+            if (controller === pane.controller) {
+                pane.statusText = ""
+                pane.fileUploadPending = true
+            }
+        }
+        function onFilesStaged(controller, paths, failure) {
+            if (controller !== pane.controller)
+                return
+            pane.fileUploadPending = false
+            if (failure.length > 0)
+                pane.statusText = failure
+            else
+                pane.pasteStagedPaths(paths)
         }
         // The server's answer to resolveTarget(). An EMPTY target means the
         // lookup failed; the reason has already arrived through onError above,
@@ -1401,6 +1431,48 @@ Rectangle {
                 }
                 onClicked: pane.reconnectNow()
             }
+        }
+    }
+
+    DropArea {
+        id: fileDrop
+        anchors.fill: viewLoader
+        enabled: pane.rendererReady && pane.connectionState === "ready" && !pane.fileUploadPending
+
+        onEntered: function(drag) {
+            if (!drag.hasUrls || !(drag.supportedActions & Qt.CopyAction)) {
+                drag.accepted = false
+                return
+            }
+            for (const url of drag.urls) {
+                if (!String(url).startsWith("file:")) {
+                    drag.accepted = false
+                    return
+                }
+            }
+            drag.accept(Qt.CopyAction)
+        }
+
+        onDropped: function(drop) {
+            drop.accept(Qt.CopyAction)
+            pane.paneActivated(pane.paneId)
+            pane.acceptFocus()
+            pane.factory.stageDroppedFiles(pane.controller, drop.urls)
+        }
+    }
+
+    Label {
+        anchors.horizontalCenter: viewLoader.horizontalCenter
+        anchors.bottom: viewLoader.bottom
+        anchors.bottomMargin: 8
+        visible: fileDrop.containsDrag || pane.fileUploadPending
+        text: pane.fileUploadPending ? qsTr("Copying files to the terminal host…")
+                               : qsTr("Drop to copy files and paste their paths")
+        padding: 8
+        color: Theme.text
+        background: Rectangle {
+            color: Theme.surfaceRaised
+            radius: Theme.radiusSmall
         }
     }
 
