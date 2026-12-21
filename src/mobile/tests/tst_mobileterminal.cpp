@@ -923,23 +923,34 @@ void TstMobileTerminal::aFocusedCursorNeverRevealsConcealedText()
 // paragraph whose bidi ordering may change at an invisible attribute boundary.
 void TstMobileTerminal::terminalGlyphPositionsDoNotDependOnInvisibleAttributeBoundaries()
 {
-    MobileTerminalView view;
-    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    // A fixed system font need not contain Hebrew (the Windows offscreen
+    // paint path did not draw these glyphs with that font). Pick an installed
+    // face with native coverage so this actually tests bidi rasterization.
+    const QStringList families = QFontDatabase::families(QFontDatabase::Hebrew);
+    QVERIFY2(!families.isEmpty(), "This rendering test requires a font with Hebrew glyphs");
+    QFont font(families.first());
     font.setPixelSize(20);
+    MobileTerminalView view;
     view.setFont(font);
     view.setSize(QSizeF(view.cellWidth() * 12.5, view.lineHeight() * 2.5));
+
+    const QByteArray letters = QByteArray::fromHex("d790d791d792");
     VtScreen uniform;
     uniform.resize(view.columns(), view.rows());
-    uniform.write(QByteArray("\x1b[?25l"));
+    uniform.write(QByteArrayLiteral("\x1b[?25l"));
     view.setScreen(&uniform);
     const QImage blank = paintOnce(view);
-    uniform.write(QStringLiteral("\u05d0\u05d1\u05d2").toUtf8());
+    uniform.write(letters);
+    QCOMPARE(rowText(&uniform, 0), QString::fromUtf8(letters));
     const QImage continuous = paintOnce(view);
-    QVERIFY(continuous != blank);
+    QVERIFY2(continuous != blank, qPrintable(font.family()));
 
     VtScreen split;
     split.resize(view.columns(), view.rows());
-    split.write(QStringLiteral("\x1b[?25l\u05d0\x1b[5m\u05d1\x1b[25m\u05d2").toUtf8());
+    split.write(QByteArrayLiteral("\x1b[?25l") + letters.left(2)
+                + QByteArrayLiteral("\x1b[5m") + letters.mid(2, 2)
+                + QByteArrayLiteral("\x1b[25m") + letters.right(2));
+    QCOMPARE(rowText(&split, 0), QString::fromUtf8(letters));
     view.setScreen(&split);
     QCOMPARE(paintOnce(view), continuous);
 }
