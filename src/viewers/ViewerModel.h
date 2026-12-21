@@ -58,6 +58,9 @@ public:
 
     Q_INVOKABLE QString viewKind(const QUrl &url) const;
 
+    // Copy the address supplied by the native Markdown context-menu request.
+    Q_INVOKABLE void copyLinkAddress(const QUrl &url) const;
+
     // The settings page asks the model for the same handler-assignability rule
     // that validates a persisted preference; QML does not duplicate it.
     Q_INVOKABLE QStringList validViewKindsForExtension(
