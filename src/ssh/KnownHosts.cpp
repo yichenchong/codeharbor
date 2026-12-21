@@ -228,6 +228,13 @@ void KnownHosts::add(const QString& host, const QString& keyType,
     m_entries.append(Entry{host, keyType, keyBlob, true, QString(), QString()});
 }
 
+bool KnownHosts::forget(const QString& host)
+{
+    return m_entries.removeIf([&host](const Entry& entry) {
+        return entry.supported && entry.host.compare(host, Qt::CaseInsensitive) == 0;
+    }) > 0;
+}
+
 QByteArray KnownHosts::serialize() const
 {
     QByteArray out;

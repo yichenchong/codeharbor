@@ -19,6 +19,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -30,6 +31,41 @@ namespace {
 // turn the multi-minute install budget into an unbounded GUI-process buffer.
 constexpr qsizetype kMaximumScriptOutputBytes = 1024 * 1024;
 constexpr qsizetype kMaximumScriptDiagnosticChars = 64 * 1024;
+
+bool readKnownHosts(const QString& path, KnownHosts& hosts, QString& error)
+{
+    error.clear();
+    if (!QFileInfo::exists(path))
+        return true;
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QByteArray data = file.readAll();
+        if (file.error() == QFileDevice::NoError) {
+            hosts = KnownHosts::parse(QString::fromUtf8(data));
+            return true;
+        }
+    }
+    error = file.errorString();
+    return false;
+}
+
+bool writeKnownHosts(const QString& path, const KnownHosts& hosts, QString& error)
+{
+    QSaveFile out(path);
+    const QByteArray data = hosts.serialize();
+    if (!out.open(QIODevice::WriteOnly)
+        || out.write(data) != data.size() || !out.commit()) {
+        error = out.errorString();
+        return false;
+    }
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    return true;
+}
+
+QString knownHostsLockPath(const QString& path)
+{
+    return path + QStringLiteral(".merge-lock");
+}
 
 // Quote one argv element for the remote login shell. SSH exec requests carry a
 // single command string that the server hands to the user's shell, so paths
@@ -234,6 +270,46 @@ SessionBootstrap::~SessionBootstrap()
 void SessionBootstrap::setKnownHostsPath(const QString& path)
 {
     m_knownHostsPath = path;
+}
+
+QStringList SessionBootstrap::savedKnownHosts(QString& error) const
+{
+    KnownHosts hosts;
+    if (!readKnownHosts(m_knownHostsPath, hosts, error))
+        return {};
+
+    QStringList endpoints;
+    for (const auto& entry : hosts.entries()) {
+        if (entry.supported)
+            endpoints.append(entry.host);
+    }
+    endpoints.sort(Qt::CaseInsensitive);
+    const auto end = std::unique(endpoints.begin(), endpoints.end(),
+                                 [](const QString& a, const QString& b) {
+        return a.compare(b, Qt::CaseInsensitive) == 0;
+    });
+    endpoints.erase(end, endpoints.end());
+    return endpoints;
+}
+
+QString SessionBootstrap::forgetKnownHost(const QString& host)
+{
+    if (!QFileInfo::exists(m_knownHostsPath))
+        return {};
+
+    // Share the approval lock and reread under it, so forgetting one host
+    // cannot overwrite a key another window just approved.
+    QLockFile lock(knownHostsLockPath(m_knownHostsPath));
+    if (!lock.tryLock(1500))
+        return tr("Could not lock the saved SSH host keys. Try again.");
+
+    KnownHosts hosts;
+    QString error;
+    if (!readKnownHosts(m_knownHostsPath, hosts, error))
+        return tr("Could not read the saved SSH host keys: %1").arg(error);
+    if (hosts.forget(host) && !writeKnownHosts(m_knownHostsPath, hosts, error))
+        return tr("Could not save the SSH host keys: %1").arg(error);
+    return {};
 }
 
 QStringList SessionBootstrap::entryCandidates(const QString& repoRoot,
@@ -2021,39 +2097,19 @@ bool SessionBootstrap::attemptWire()
     // path and live tests — and only when that caller has explicitly opted in
     // via setTrustUnknownHostKeys().
     KnownHosts hosts;
-    const QFileInfo storeInfo(m_knownHostsPath);
-    const bool storeExists = storeInfo.exists();
-    QFile store(m_knownHostsPath);
-    if (storeExists) {
-        if (!store.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            emit error(QStringLiteral(
-                           "refusing to connect to %1:%2: could not read the "
-                           "trusted-host store %3 (%4)")
-                           .arg(m_host)
-                           .arg(m_port)
-                           .arg(m_knownHostsPath, store.errorString()));
-            return false;
-        }
-        const QByteArray contents = store.readAll();
-        if (store.error() != QFileDevice::NoError) {
-            emit error(QStringLiteral(
-                           "refusing to connect to %1:%2: could not read the "
-                           "trusted-host store %3 (%4)")
-                           .arg(m_host)
-                           .arg(m_port)
-                           .arg(m_knownHostsPath, store.errorString()));
-            return false;
-        }
-        hosts = KnownHosts::parse(QString::fromUtf8(contents));
-        store.close();
-        // Owner-only, on the way IN. This file is the whole record of which
-        // server keys the user has approved, and an account that can WRITE it
-        // inserts a key of its own and host verification stops meaning
-        // anything - the presented key then matches, so nobody is ever asked.
-        // Best effort, exactly like ServerProfiles::restrictPermissions().
-        QFile::setPermissions(m_knownHostsPath,
-                              QFile::ReadOwner | QFile::WriteOwner);
+    QString storeError;
+    if (!readKnownHosts(m_knownHostsPath, hosts, storeError)) {
+        emit error(QStringLiteral(
+                       "refusing to connect to %1:%2: could not read the "
+                       "trusted-host store %3 (%4)")
+                       .arg(m_host)
+                       .arg(m_port)
+                       .arg(m_knownHostsPath, storeError));
+        return false;
     }
+    // Best effort even on read: this file decides which hosts we trust.
+    QFile::setPermissions(m_knownHostsPath,
+                          QFile::ReadOwner | QFile::WriteOwner);
     const int knownBefore = hosts.entries().size();
     m_pool->setKnownHosts(hosts);
     // The unattended auto-accept policy is installed for THIS attempt only and
@@ -2120,9 +2176,7 @@ bool SessionBootstrap::attemptWire()
         // CodeHarbor processes. QSaveFile prevents torn writes but cannot
         // prevent two writers from both reading the same old file and the
         // later rename losing the first writer's approval.
-        const QString lockPath = m_knownHostsPath + QStringLiteral(".merge-lock");
-        QLockFile lock(lockPath);
-        lock.setStaleLockTime(30000);
+        QLockFile lock(knownHostsLockPath(m_knownHostsPath));
         if (!lock.tryLock(1500)) {
             emit error(QStringLiteral(
                            "connected, but could not lock the trusted-host "
@@ -2135,26 +2189,13 @@ bool SessionBootstrap::attemptWire()
             // whatever this attempt approved. Serialising the snapshot would
             // throw away a key another window recorded while this handshake
             // was running, so reread now and add only this attempt's keys.
-            const bool fileExists = QFileInfo::exists(m_knownHostsPath);
-            QByteArray currentData;
-            bool currentReadable = !fileExists;
-            if (fileExists) {
-                QFile current(m_knownHostsPath);
-                if (current.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                    currentData = current.readAll();
-                    currentReadable = current.error() == QFileDevice::NoError;
-                }
-            }
-            if (!currentReadable) {
+            KnownHosts merged;
+            if (!readKnownHosts(m_knownHostsPath, merged, storeError)) {
                 emit error(QStringLiteral(
                                "connected, but could not read the trusted-host "
                                "store %1; the approved key was not recorded")
                                .arg(m_knownHostsPath));
             } else {
-                // A missing file is the only case where an empty merge base is
-                // safe. An existing file that cannot be read must never be
-                // replaced with a partial store containing only this key.
-                KnownHosts merged = KnownHosts::parse(currentData);
                 int addedHere = 0;
                 for (const KnownHosts::Entry& entry : m_pool->knownHosts().entries()) {
                     // A hashed, wildcard or @marker entry cannot be re-added as
@@ -2169,25 +2210,14 @@ bool SessionBootstrap::attemptWire()
                 }
                 // Leave the file untouched when another writer already recorded
                 // every key this attempt approved.
-                if (addedHere > 0) {
-                    // QSaveFile writes beside the original and renames only on
-                    // commit(), so a failed write leaves the previous store intact.
-                    QSaveFile out(m_knownHostsPath);
-                    const QByteArray serialized = merged.serialize();
-                    if (!out.open(QIODevice::WriteOnly)
-                        || out.write(serialized) != serialized.size()
-                        || !out.commit()) {
-                        emit error(QStringLiteral(
-                                       "connected, but could not record the host key of "
-                                       "%1:%2 in %3 (%4); you will be asked to approve it "
-                                       "again on the next connect")
-                                       .arg(m_host)
-                                       .arg(m_port)
-                                       .arg(m_knownHostsPath, out.errorString()));
-                    } else {
-                        QFile::setPermissions(m_knownHostsPath,
-                                              QFile::ReadOwner | QFile::WriteOwner);
-                    }
+                if (addedHere > 0 && !writeKnownHosts(m_knownHostsPath, merged, storeError)) {
+                    emit error(QStringLiteral(
+                                   "connected, but could not record the host key of "
+                                   "%1:%2 in %3 (%4); you will be asked to approve it "
+                                   "again on the next connect")
+                                   .arg(m_host)
+                                   .arg(m_port)
+                                   .arg(m_knownHostsPath, storeError));
                 }
             }
         }

@@ -30,6 +30,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QFile>
 #include <QGuiApplication>
 #include <QMetaMethod>
 #include <QMetaObject>
@@ -635,6 +636,7 @@ private slots:
     void workspaceDiscardRejectsAcceptedPeerAndRetirementChanges_data();
     void workspaceDiscardRejectsAcceptedPeerAndRetirementChanges();
     void connectionPromptsReplaceCoveringSheetsAndRetireOnStateChange();
+    void serverSettingsButtonCanForgetOneEndpoint();
 };
 
 void TstQmlLoad::init()
@@ -2153,6 +2155,79 @@ void TstQmlLoad::connectionPromptsReplaceCoveringSheetsAndRetireOnStateChange()
     emit fixture.controller().connectionStateChanged();
     QVERIFY(!sheet->property("promptActive").toBool());
     QCOMPARE(field->property("text").toString(), QString());
+    QVERIFY2(fixture.allWarnings().isEmpty(), qPrintable(fixture.warningReport()));
+}
+
+void TstQmlLoad::serverSettingsButtonCanForgetOneEndpoint()
+{
+    ShellFixture fixture;
+    QTemporaryDir store;
+    QVERIFY(store.isValid());
+    fixture.controller().setConnection(nullptr, &fixture.bootstrap(), nullptr, nullptr);
+    const QString path = store.filePath(QStringLiteral("known_hosts"));
+    fixture.bootstrap().setKnownHostsPath(path);
+    const QByteArray original =
+        "[BOX.example]:2222,peer.example ssh-ed25519 YWJj\n"
+        "[box.example]:2222 ssh-rsa ZGVm\n"
+        "box.example ssh-ed25519 YWJj\n"
+        "@revoked [box.example]:2222 ssh-ed25519 cmV2b2tlZA==\n";
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(original), original.size());
+    file.close();
+
+    fixture.engine.load(moduleUrl(QStringLiteral("Main.qml")));
+    QVERIFY(!fixture.engine.rootObjects().isEmpty());
+    auto *window = qobject_cast<QQuickWindow *>(fixture.engine.rootObjects().constFirst());
+    QVERIFY(window);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *openButton = qobject_cast<QQuickItem *>(findNamed(window, QStringLiteral("openSettingsButton")));
+    QTRY_VERIFY(openButton && openButton->isVisible());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                     openButton->mapToScene(openButton->boundingRect().center()).toPoint());
+    QTRY_VERIFY(findNamed(window, QStringLiteral("serverPane")));
+
+    QObject *picker = findNamed(window, QStringLiteral("savedHostPicker"));
+    auto *forget = qobject_cast<QQuickItem *>(findNamed(window, QStringLiteral("forgetHostButton")));
+    QObject *dialog = findNamed(window, QStringLiteral("forgetHostDialog"));
+    QVERIFY(picker && forget && dialog);
+    QCOMPARE(picker->property("count").toInt(), 3);
+    QVERIFY(picker->property("currentText").toString().startsWith(QLatin1Char('[')));
+
+    // Scroll the actual pane to the controls before clicking them.
+    QObject *pane = findNamed(window, QStringLiteral("serverPane"));
+    pane->setProperty("contentY", qMax(0.0, pane->property("contentHeight").toDouble()
+                                         - pane->property("height").toDouble()));
+    const auto clickForget = [&] {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                         forget->mapToScene(forget->boundingRect().center()).toPoint());
+    };
+    clickForget();
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+    QTRY_VERIFY(!dialog->property("visible").toBool());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), original);
+    file.close();
+
+    clickForget();
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+    QTRY_COMPARE(picker->property("count").toInt(), 2);
+
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto hosts = ch::KnownHosts::parse(QString::fromUtf8(file.readAll()));
+    using Verdict = ch::KnownHosts::Verdict;
+    QCOMPARE(hosts.verify(QStringLiteral("[box.example]:2222"), QStringLiteral("ssh-ed25519"), "abc"),
+             Verdict::Unknown);
+    QCOMPARE(hosts.verify(QStringLiteral("[box.example]:2222"), QStringLiteral("ssh-rsa"), "def"),
+             Verdict::Unknown);
+    QCOMPARE(hosts.verify(QStringLiteral("box.example"), QStringLiteral("ssh-ed25519"), "abc"),
+             Verdict::Match);
+    QCOMPARE(hosts.verify(QStringLiteral("peer.example"), QStringLiteral("ssh-ed25519"), "abc"),
+             Verdict::Match);
+    QCOMPARE(hosts.verify(QStringLiteral("[box.example]:2222"), QStringLiteral("ssh-ed25519"), "revoked"),
+             Verdict::Mismatch);
     QVERIFY2(fixture.allWarnings().isEmpty(), qPrintable(fixture.warningReport()));
 }
 

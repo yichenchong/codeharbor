@@ -1094,6 +1094,20 @@ void AppController::installPoolCallbacks(QString acceptedFingerprint,
         });
 }
 
+QVariantMap AppController::savedKnownHosts() const
+{
+    QString error;
+    const QStringList hosts = m_bootstrap ? m_bootstrap->savedKnownHosts(error) : QStringList{};
+    return {{QStringLiteral("hosts"), hosts},
+            {QStringLiteral("error"), error}};
+}
+
+QString AppController::forgetKnownHost(const QString& host)
+{
+    return m_bootstrap ? m_bootstrap->forgetKnownHost(host)
+                       : tr("The saved SSH host keys are unavailable.");
+}
+
 void AppController::resolveHostKey(bool accept)
 {
     // Only meaningful while a prompt WE raised is outstanding. Without this a

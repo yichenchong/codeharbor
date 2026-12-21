@@ -169,6 +169,8 @@ public:
     // re-entered mid-handshake. A call with no prompt outstanding is ignored:
     // a stale sheet must not be able to declare a live connection disconnected.
     Q_INVOKABLE void resolveHostKey(bool accept);
+    Q_INVOKABLE QVariantMap savedKnownHosts() const;
+    Q_INVOKABLE QString forgetKnownHost(const QString& host);
     // Answer a credentialPrompt with the secret the user typed. `kind` keeps a
     // private-key passphrase separate from a server password, so the former is
     // never accidentally offered to password authentication. Empty cancels;

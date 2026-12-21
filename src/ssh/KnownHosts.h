@@ -68,6 +68,9 @@ public:
     void add(const QString& host, const QString& keyType,
              const QByteArray& keyBlob);
 
+    // Remove all bare keys for an exact endpoint, leaving policy entries alone.
+    bool forget(const QString& host);
+
     // Serialize to known_hosts text: one "host keyType base64key [comment]" line
     // per entry, terminated by newlines.
     QByteArray serialize() const;
