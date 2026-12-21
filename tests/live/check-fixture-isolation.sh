@@ -49,7 +49,9 @@ set -- -o BatchMode=yes \
 if [ -n "$identity" ]; then
     set -- "$@" -i "$identity"
 fi
-remote_probe=$(cat <<'SH'
+# Read the literal script outside a command substitution: macOS's Bash 3.2
+# can expand a quoted heredoc inside $(...) before it reaches the remote shell.
+IFS= read -r -d '' remote_probe <<'SH' || true
 db=${CODEHARBOR_DB-}
 home=${HOME-}
 default_db="$home/.local/share/codeharbor/codeharbor.sqlite"
@@ -138,7 +140,6 @@ if [ "$tmux" != "$(dirname -- "$db")/tmux" ]; then
 fi
 printf 'TMUX=%s\n' "$tmux"
 SH
-)
 set -- "$@" "$user@$host" "$remote_probe"
 
 if ! reported=$(ssh "$@" 2>&1); then

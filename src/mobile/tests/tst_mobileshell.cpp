@@ -235,8 +235,8 @@ int contrastingPixels(const QImage &frame, const QRect &area, const QColor &back
         for (int x = area.left(); x <= area.right(); ++x) {
             const QColor color = frame.pixelColor(x, y);
             const qreal luminance = relativeLuminance(color);
-            const qreal contrast = (std::max(luminance, backgroundLuminance) + 0.05)
-                / (std::min(luminance, backgroundLuminance) + 0.05);
+            const qreal contrast = ((std::max)(luminance, backgroundLuminance) + 0.05)
+                / ((std::min)(luminance, backgroundLuminance) + 0.05);
             if (contrast >= 4.5)
                 ++pixels;
             if (foreground && contrast > strongestContrast) {
@@ -1006,7 +1006,7 @@ void TstMobileShell::nativeControlsRemainReadableAcrossLiveThemeChanges()
             panelColor = framePixel(window, frame, panel->mapToScene(QPointF(8, 8)));
             const QRect buttonArea = frameRect(window, frame,
                 buttonLabel->mapRectToScene(buttonLabel->boundingRect()));
-            const qreal textWidth = std::min(field->width(),
+            const qreal textWidth = (std::min)(field->width(),
                                              field->property("contentWidth").toReal());
             const QRect fieldArea = frameRect(window, frame,
                 field->mapRectToScene(QRectF(field->property("leftPadding").toReal(),
@@ -3079,7 +3079,7 @@ void TstMobileShell::pdfTransparentPagesPaintWhitePaperWithReadableInk()
             return false;
         const QRect glyphArea = frameRect(host.window(), frame, raster->mapRectToScene(
             QRectF(left + 15 * paintedWidth / 300, 0, 140 * paintedWidth / 300,
-                   std::min(pageHeight, 22) * paintedHeight / pageHeight)));
+                   (std::min)(pageHeight, 22) * paintedHeight / pageHeight)));
         return contrastingPixels(frame, glyphArea, paper, &ink) >= 20
             && relativeLuminance(ink) < 0.1;
     };
@@ -3600,11 +3600,11 @@ void TstMobileShell::markdownLinksAndImagesExposeWorkingAccessibility()
         return accessible && accessible->role() == QAccessible::Link
                && accessible->text(QAccessible::Name) == QLatin1String("Documentation");
     })));
-    QAccessibleInterface *interface = QAccessible::queryAccessibleInterface(link);
-    QVERIFY(interface);
-    QCOMPARE(interface->role(), QAccessible::Link);
-    QCOMPARE(interface->text(QAccessible::Name), QStringLiteral("Documentation"));
-    QAccessibleActionInterface *actions = interface->actionInterface();
+    QAccessibleInterface *accessibleInterface = QAccessible::queryAccessibleInterface(link);
+    QVERIFY(accessibleInterface);
+    QCOMPARE(accessibleInterface->role(), QAccessible::Link);
+    QCOMPARE(accessibleInterface->text(QAccessible::Name), QStringLiteral("Documentation"));
+    QAccessibleActionInterface *actions = accessibleInterface->actionInterface();
     QVERIFY(actions);
     QVERIFY(actions->actionNames().contains(QAccessibleActionInterface::pressAction()));
     actions->doAction(QAccessibleActionInterface::pressAction());
@@ -3626,10 +3626,10 @@ void TstMobileShell::markdownLinksAndImagesExposeWorkingAccessibility()
         return item->objectName() == QLatin1String("markdownImage")
                && item->property("status").toInt() == 1 && item->isVisible();
     })));
-    interface = QAccessible::queryAccessibleInterface(image);
-    QVERIFY(interface);
-    QCOMPARE(interface->role(), QAccessible::Graphic);
-    QCOMPARE(interface->text(QAccessible::Name), QStringLiteral("Build status"));
+    accessibleInterface = QAccessible::queryAccessibleInterface(image);
+    QVERIFY(accessibleInterface);
+    QCOMPARE(accessibleInterface->role(), QAccessible::Graphic);
+    QCOMPARE(accessibleInterface->text(QAccessible::Name), QStringLiteral("Build status"));
 }
 
 void TstMobileShell::markdownRefusalReasonsUpdateTheVisibleAltText()

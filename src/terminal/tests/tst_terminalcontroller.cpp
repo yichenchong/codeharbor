@@ -4,8 +4,12 @@
 #include <QIODevice>
 #include <QList>
 #include <QPointer>
+#include <QProcess>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStringDecoder>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 
 #include <cstring>
 #include <functional>
@@ -134,6 +138,7 @@ private slots:
     void tmuxNewSessionCommandQuotesAwkwardPaneIdentity();
     void tmuxNewSessionCommandEnablesMouseForThisSessionOnly();
     void tmuxNewSessionCommandKeepsTheSessionAliveWhileUnattached();
+    void emptyHistoryScrollingDoesNotTrapInput();
     void tmuxNewSessionCommandEscapesShellMetacharacters();
     void tmuxNewSessionCommandEscapesSubstitutionBacktickNewline();
     void tmuxCommandEscapesAdversarialIds();
@@ -655,6 +660,75 @@ void TstTerminalController::tmuxNewSessionCommandEnablesMouseForThisSessionOnly(
     QVERIFY(!command.contains(QStringLiteral("--global")));
     // Shell-escaped separators keep all session updates inside tmux.
     QVERIFY(command.contains(QStringLiteral(" \\; ")));
+}
+
+void TstTerminalController::emptyHistoryScrollingDoesNotTrapInput()
+{
+#ifndef Q_OS_UNIX
+    QSKIP("The local tmux regression requires a Unix shell.");
+#else
+    if (QStandardPaths::findExecutable(QStringLiteral("tmux")).isEmpty())
+        QSKIP("tmux is not installed.");
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString socket = directory.filePath(QStringLiteral("tmux.sock"));
+    const auto runTmux = [&](const QStringList& arguments, QByteArray* output = nullptr) {
+        QProcess process;
+        process.start(QStringLiteral("tmux"),
+                      QStringList{QStringLiteral("-S"), socket} + arguments);
+        if (!process.waitForFinished(3000))
+            return false;
+        if (output)
+            *output = process.readAllStandardOutput().trimmed();
+        return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    };
+    const auto cleanup = qScopeGuard([&] {
+        runTmux({QStringLiteral("kill-server")});
+    });
+
+    // Exercise the production session configuration on an isolated server,
+    // changing only attachment to detached creation and bypassing user config.
+    QString command = TerminalController::tmuxNewSessionCommand(
+        QStringLiteral("scroll_test"), directory.path(), QString(), QString(),
+        QString(), QString());
+    QString quotedSocket = socket;
+    quotedSocket.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    command.replace(0, QStringLiteral("tmux new-session -A").size(),
+                    QStringLiteral("tmux -S '%1' -f /dev/null new-session -d -x 80 -y 24")
+                        .arg(quotedSocket));
+    QProcess creation;
+    creation.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), command});
+    QVERIFY(creation.waitForFinished(3000));
+    QCOMPARE(creation.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(creation.exitCode(), 0);
+
+    const auto paneFormat = [&](const QString& format) {
+        QByteArray output;
+        if (!runTmux({QStringLiteral("display-message"), QStringLiteral("-p"),
+                      QStringLiteral("-t"), QStringLiteral("=scroll_test:"), format},
+                     &output))
+            return QByteArray("tmux query failed");
+        return output;
+    };
+    QVERIFY(runTmux({QStringLiteral("clear-history")}));
+    QCOMPARE(paneFormat(QStringLiteral("#{history_size}")), QByteArray("0"));
+    QVERIFY(runTmux({QStringLiteral("copy-mode"), QStringLiteral("-e")}));
+    QCOMPARE(paneFormat(QStringLiteral("#{pane_in_mode}")), QByteArray("0"));
+
+    // Deliberate selection of visible text is still available without history.
+    QVERIFY(runTmux({QStringLiteral("copy-mode")}));
+    QCOMPARE(paneFormat(QStringLiteral("#{pane_in_mode}")), QByteArray("1"));
+    QVERIFY(runTmux({QStringLiteral("copy-mode"), QStringLiteral("-q")}));
+
+    // Actual history must still scroll, rather than cancelling every -e mode.
+    QVERIFY(runTmux({QStringLiteral("send-keys"),
+                     QStringLiteral("i=0; while [ $i -lt 80 ]; do echo history; i=$((i+1)); done"),
+                     QStringLiteral("Enter")}));
+    QTRY_VERIFY(paneFormat(QStringLiteral("#{history_size}")).toInt() > 0);
+    QVERIFY(runTmux({QStringLiteral("copy-mode"), QStringLiteral("-eu")}));
+    QCOMPARE(paneFormat(QStringLiteral("#{pane_in_mode}")), QByteArray("1"));
+    QVERIFY(paneFormat(QStringLiteral("#{scroll_position}")).toInt() > 0);
+#endif
 }
 
 // SPEC 2.2 promises terminal processes survive the application disconnecting,

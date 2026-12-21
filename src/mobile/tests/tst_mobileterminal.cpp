@@ -3,7 +3,10 @@
 #include <QByteArray>
 #include <QColor>
 #include <QFont>
+#include <QFontDatabase>
 #include <QCoreApplication>
+#include <QDir>
+#include <QScopeGuard>
 #include <QEvent>
 #include <QFontMetricsF>
 #include <QIODevice>
@@ -412,7 +415,7 @@ void TstMobileTerminal::aSwipeScrollsAnAttachedTmuxThroughWheelReports()
              MobileTerminalSession::kMaxWheelNotchesPerGesture * 6);
 
     channel.clearWritten();
-    QVERIFY(session.sendMouseWheel(std::numeric_limits<int>::min(), 1, 1));
+    QVERIFY(session.sendMouseWheel((std::numeric_limits<int>::min)(), 1, 1));
     QCOMPARE(channel.written(),
              QByteArray("\x1b[Ma!!").repeated(
                  MobileTerminalSession::kMaxWheelNotchesPerGesture));
@@ -897,24 +900,23 @@ void TstMobileTerminal::theCursorIsFilledOnlyWhileThePaneOwnsTheKeyboard()
 void TstMobileTerminal::aFocusedCursorNeverRevealsConcealedText()
 {
     MobileTerminalView view;
-    QFont font;
-    font.setFamily(QStringLiteral("monospace"));
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPixelSize(16);
     view.setFont(font);
-    view.setSize(QSizeF(view.cellWidth() * 20.0, view.lineHeight() * 4.0));
+    view.setSize(QSizeF(view.cellWidth() * 20.5, view.lineHeight() * 4.5));
     view.setCursorFocused(true);
 
     VtScreen screen;
-    screen.resize(20, 4);
+    screen.resize(view.columns(), view.rows());
     view.setScreen(&screen);
+    // Compare against a concealed space with the same paint-run boundaries.
+    // Font backends need not rasterize a run of ordinary spaces identically
+    // to separate runs around a concealed cell.
+    screen.write(QByteArray("\x1b[8m \x1b[0m\r"));
     const QImage blank = paintOnce(view);
-
-    // SGR 8 conceals the glyph. Moving back over it must not reveal it through
-    // the cursor's otherwise independent glyph-redraw path.
     screen.write(QByteArray("\x1b[8mW\x1b[0m\r"));
     QCOMPARE(paintOnce(view), blank);
 
-    // The comparison is sensitive to the glyph, not merely to a failed draw.
     screen.write(QByteArray("W\r"));
     QVERIFY(paintOnce(view) != blank);
 }
@@ -923,23 +925,50 @@ void TstMobileTerminal::aFocusedCursorNeverRevealsConcealedText()
 // paragraph whose bidi ordering may change at an invisible attribute boundary.
 void TstMobileTerminal::terminalGlyphPositionsDoNotDependOnInvisibleAttributeBoundaries()
 {
-    MobileTerminalView view;
-    QFont font(QStringLiteral("monospace"));
+    // A fixed system font need not contain Hebrew (the Windows offscreen
+    // paint path did not draw these glyphs with that font). Pick an installed
+    // face with native coverage so this actually tests bidi rasterization.
+    QStringList families = QFontDatabase::families(QFontDatabase::Hebrew);
+#ifdef Q_OS_WIN
+    // The Windows offscreen plugin uses FreeType's Qt font directory, not
+    // the Windows system font catalogue. Register the Windows font explicitly.
+    int registeredFont = -1;
+    const auto removeFont = qScopeGuard([&] {
+        if (registeredFont != -1)
+            QFontDatabase::removeApplicationFont(registeredFont);
+    });
+    if (families.isEmpty()) {
+        const QDir windows(qEnvironmentVariable("WINDIR", QStringLiteral("C:/Windows")));
+        const QString path = windows.filePath(QStringLiteral("Fonts/arial.ttf"));
+        registeredFont = QFontDatabase::addApplicationFont(path);
+        QVERIFY2(registeredFont != -1, qPrintable(path));
+        families = QFontDatabase::applicationFontFamilies(registeredFont);
+    }
+#endif
+    QVERIFY2(!families.isEmpty(), "This rendering test requires a font with Hebrew glyphs");
+    QFont font(families.first());
     font.setPixelSize(20);
+    MobileTerminalView view;
     view.setFont(font);
-    view.setSize(QSizeF(view.cellWidth() * 12, view.lineHeight() * 2));
+    view.setSize(QSizeF(view.cellWidth() * 12.5, view.lineHeight() * 2.5));
+
+    const QByteArray letters = QByteArray::fromHex("d790d791d792");
     VtScreen uniform;
-    uniform.resize(12, 2);
-    uniform.write(QByteArray("\x1b[?25l"));
+    uniform.resize(view.columns(), view.rows());
+    uniform.write(QByteArrayLiteral("\x1b[?25l"));
     view.setScreen(&uniform);
     const QImage blank = paintOnce(view);
-    uniform.write(QStringLiteral("\u05d0\u05d1\u05d2").toUtf8());
+    uniform.write(letters);
+    QCOMPARE(rowText(&uniform, 0), QString::fromUtf8(letters));
     const QImage continuous = paintOnce(view);
-    QVERIFY(continuous != blank);
+    QVERIFY2(continuous != blank, qPrintable(font.family()));
 
     VtScreen split;
-    split.resize(12, 2);
-    split.write(QStringLiteral("\x1b[?25l\u05d0\x1b[5m\u05d1\x1b[25m\u05d2").toUtf8());
+    split.resize(view.columns(), view.rows());
+    split.write(QByteArrayLiteral("\x1b[?25l") + letters.left(2)
+                + QByteArrayLiteral("\x1b[5m") + letters.mid(2, 2)
+                + QByteArrayLiteral("\x1b[25m") + letters.right(2));
+    QCOMPARE(rowText(&split, 0), QString::fromUtf8(letters));
     view.setScreen(&split);
     QCOMPARE(paintOnce(view), continuous);
 }
