@@ -7,7 +7,9 @@
 #include "ViewerKinds.h"
 #include "ViewerProfiles.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -194,6 +196,12 @@ QStringList ViewerModel::applicableViewKinds(const QUrl &url) const
 bool ViewerModel::isValidApplicationScheme(const QString &scheme) const
 {
     return ViewerHandlerRegistry::isValidApplicationScheme(scheme);
+}
+
+void ViewerModel::copyLinkAddress(const QUrl &url) const
+{
+    if (QClipboard *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(url.toString(QUrl::FullyEncoded));
 }
 
 bool ViewerModel::openWithApplication(const QString &scheme,

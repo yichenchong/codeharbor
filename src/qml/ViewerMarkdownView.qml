@@ -310,7 +310,7 @@ Item {
             request.accepted = true
             documentMenu.canCopy = (request.editFlags & ContextMenuRequest.CanCopy) !== 0
             documentMenu.canSelectAll = (request.editFlags & ContextMenuRequest.CanSelectAll) !== 0
-            documentMenu.hasLink = request.linkUrl.toString().length > 0
+            documentMenu.linkUrl = request.linkUrl
             documentMenu.hasImage = request.mediaType === ContextMenuRequest.MediaTypeImage
                 && (request.mediaFlags & ContextMenuRequest.MediaInError) === 0
             documentMenu.popup(request.position.x, request.position.y)
@@ -361,7 +361,7 @@ Item {
         objectName: "markdownDocumentMenu"
         property bool canCopy: false
         property bool canSelectAll: false
-        property bool hasLink: false
+        property url linkUrl: ""
         property bool hasImage: false
 
         MenuItem {
@@ -373,9 +373,9 @@ Item {
         MenuItem {
             objectName: "markdownCopyLink"
             text: qsTr("Copy link address")
-            visible: documentMenu.hasLink
+            visible: documentMenu.linkUrl.toString().length > 0
             height: visible ? implicitHeight : 0
-            onTriggered: webView.triggerWebAction(WebEngineView.CopyLinkToClipboard)
+            onTriggered: root.viewerModel.copyLinkAddress(documentMenu.linkUrl)
         }
         MenuItem {
             objectName: "markdownCopyImage"
