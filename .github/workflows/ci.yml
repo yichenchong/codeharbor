@@ -281,6 +281,26 @@ jobs:
       # — npm ci, the bundle typecheck, the compile — used to reach this step
       # too, where `ctest --rerun-failed` has no previous run to work from and
       # prints a confusing "no tests were found" on top of the real error.
+      - name: Capture Windows QtTest diagnostics
+        if: failure() && steps.test.conclusion == 'failure' && runner.os == 'Windows'
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          while IFS= read -r entry; do
+            test_name=${entry#*:}
+            test_name=${test_name%$'\r'}
+            exe="build/release/$test_name.exe"
+            [[ -f "$exe" ]] || continue
+            logfile="$RUNNER_TEMP/$test_name.log"
+            status=0
+            MSYS2_ARG_CONV_EXCL='*' "$exe" -o "$(cygpath -w "$logfile"),txt" || status=$?
+            if [[ -f "$logfile" ]]; then
+              cat "$logfile"
+            else
+              echo "$test_name produced no QtTest log (exit $status)"
+            fi
+          done < build/release/Testing/Temporary/LastTestsFailed.log
       - name: Diagnose failed tests
         if: failure() && steps.test.conclusion == 'failure'
         run: ctest --preset release-tests --rerun-failed --repeat until-fail:20 --output-on-failure --verbose
