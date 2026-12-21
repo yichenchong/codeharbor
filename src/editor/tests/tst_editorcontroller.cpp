@@ -4545,8 +4545,16 @@ void TstEditorController::stalePermissionStatCannotChangeASamePathReopen()
     QCOMPARE(method(oldPermissions), kStat);
 
     m_controller->open(QStringLiteral("/foo/f.txt"));
-    QCOMPARE(method(nextRequest()), kUnwatch);
-    const QJsonObject secondRead = nextRequest();
+    // The old watch reply may still be in the local socket when open() runs.
+    // In that case the stale watch callback sends unwatch after the new read.
+    QJsonObject unwatch = nextRequest();
+    QJsonObject secondRead = nextRequest();
+    if (method(unwatch) == kReadFile)
+        unwatch.swap(secondRead);
+    QCOMPARE(method(unwatch), kUnwatch);
+    QCOMPARE(unwatch.value(QStringLiteral("params")).toObject()
+                 .value(QStringLiteral("subscriptionId")).toString(),
+             QStringLiteral("sub1"));
     QCOMPARE(method(secondRead), kReadFile);
     respondResult(reqId(secondRead),
                   {{"encoding", "utf-8"}, {"content", "new"},
