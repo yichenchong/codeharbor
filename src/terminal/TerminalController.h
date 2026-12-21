@@ -249,6 +249,9 @@ public:
     // reconnect, which detaches first) destroys the pane's session and the next
     // attach silently builds an empty one under the same name. See the
     // implementation for the one case it cannot reach.
+    // A session-local after-copy-mode hook cancels empty `copy-mode -e`
+    // scrolling (the otherwise input-trapping 0/0 indicator), without changing
+    // deliberate copy mode, drag selection, or server-wide key bindings.
     //
     // `devSessionId` and `terminalId` are this pane's identity — the Dev Session
     // and the `terminal_panes` row id — and they are PARAMETERS on purpose. The
