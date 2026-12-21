@@ -152,6 +152,12 @@ async function renderCurrent(): Promise<void> {
     const scrollTop = root.scrollTop;
     const scrollLeft = root.scrollLeft;
     root.innerHTML = html;
+    for (const table of root.querySelectorAll("table")) {
+        const scroll = root.ownerDocument.createElement("div");
+        scroll.className = "ch-markdown-table-scroll";
+        table.before(scroll);
+        scroll.append(table);
+    }
     root.scrollTop = scrollTop;
     root.scrollLeft = scrollLeft;
 

@@ -5050,8 +5050,15 @@ void TstPaneIdentity::theMarkdownPageRendersADocumentFetchedFromTheInternalSchem
     ReadFileServer server;
     QVERIFY2(server.bind(&m_client),
              "the local RPC transport pair could not be created");
+    const QString wideTable =
+        QStringLiteral("| Several words in every heading ").repeated(7)
+        + QStringLiteral("| Far right heading |\n")
+        + QStringLiteral("| --- ").repeated(8) + QStringLiteral("|\n")
+        + QStringLiteral("| A cell with a sentence ").repeated(7)
+        + QStringLiteral("| Far right cell |\n");
     server.setFile(path, QStringLiteral("# Harbor Notes\n\nThe body of the document.\n\n"
-                                        "[Project site](https://example.com/harbor)\n"));
+                                        "[Project site](https://example.com/harbor)\n\n")
+                             + wideTable);
 
     // The REAL bundle url, unlike every other Markdown test in this file: those
     // blank it precisely so no page loads, and that is why they never saw this.
@@ -5089,6 +5096,25 @@ void TstPaneIdentity::theMarkdownPageRendersADocumentFetchedFromTheInternalSchem
     // the file while ViewerPane's banner said the read had failed would be two
     // contradictory answers on one screen.
     QCOMPARE(view->property("errorText").toString(), QString());
+
+    // Measure Chromium's actual layout. The far-right cell must be reachable
+    // without panning the rest of the document.
+    const QString tableScroll = evalJs(view, QStringLiteral(R"JS(
+(() => {
+    const root = document.querySelector('main');
+    const cell = root.querySelector('tbody tr').lastElementChild;
+    const scroll = cell.closest('table').parentElement;
+    if (getComputedStyle(scroll).overflowX !== 'auto' || root.scrollWidth > root.clientWidth)
+        return 'not locally scrollable';
+    const rightEdge = scroll.getBoundingClientRect().right;
+    if (cell.getBoundingClientRect().right <= rightEdge)
+        return 'table squeezed to fit';
+    scroll.scrollLeft = scroll.scrollWidth;
+    return scroll.scrollLeft > 0 && cell.getBoundingClientRect().right <= rightEdge + 1
+        && root.scrollLeft === 0 ? 'reached far-right cell' : 'right edge still clipped';
+})()
+)JS"));
+    QCOMPARE(tableScroll, QStringLiteral("reached far-right cell"));
 
     // Exercise the actual Chromium context-menu request, not a QML helper or
     // a synthetic request. The menu must describe the rendered document and
