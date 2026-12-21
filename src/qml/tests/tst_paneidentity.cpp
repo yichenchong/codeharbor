@@ -5170,9 +5170,9 @@ void TstPaneIdentity::theMarkdownPageRendersADocumentFetchedFromTheInternalSchem
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, contextPoint("a", false));
     QTRY_VERIFY(menu->property("opened").toBool());
     QVERIFY(copyLink->isVisible());
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                      copyLink->mapToScene(
-                          QPointF(copyLink->width() / 2, copyLink->height() / 2)).toPoint());
+    copyLink->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(copyLink->hasActiveFocus());
+    QTest::keyClick(copyLink->window(), Qt::Key_Space);
     QTRY_COMPARE(QGuiApplication::clipboard()->text(),
                  QStringLiteral("https://example.com/harbor"));
     QTRY_VERIFY(!menu->property("visible").toBool());
