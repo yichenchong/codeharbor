@@ -1225,10 +1225,8 @@ Rectangle {
                 settings.javascriptEnabled: true
                 settings.localContentCanAccessFileUrls: false
                 settings.localContentCanAccessRemoteUrls: false
-                // SECURITY: window.open() is the one navigation primitive that
-                // does not pass through onNavigationRequested below, and xterm's
-                // built-in OSC 8 handler reaches for exactly it. Nothing in this
-                // page has any reason to open a window.
+                // OSC 8 links go through TerminalBridge to the system browser.
+                // The privileged view itself must never open a window.
                 settings.javascriptCanOpenWindows: false
 
                 // CLIPBOARD: the pane's own right-click menu has a Paste

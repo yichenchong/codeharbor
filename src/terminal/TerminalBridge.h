@@ -57,11 +57,9 @@ class TerminalController;
 // deliberately tiny and target-free. There is no attach, no kill, no
 // tmux-target or working-directory argument anywhere on it — a pane's remote
 // target is chosen by the QML host through ch::TerminalFactory, which the page
-// cannot see. What is left is the renderer's own view state (input bytes into
-// THIS pane's PTY, its geometry, its visibility, its mount handshake, and how
-// much output it has consumed), so the worst a compromised page can do is
-// drive the terminal its user is already looking at. The one value that
-// leaves the process is the geometry, and it is bounded above.
+// cannot see. The page can drive this pane's view and PTY (with bounded
+// geometry), and request an HTTP(S) URL in the system browser. It cannot
+// navigate the privileged terminal view or launch other URI schemes.
 
 class TerminalBridge : public QObject {
     Q_OBJECT
@@ -125,6 +123,9 @@ public slots:
     // src/web/terminal/src/input.ts, so a report cannot overtake the keystrokes
     // queued ahead of it.
     bool sendBinaryInput(const QString& base64, quint64 generation);
+    // OSC 8 destinations are untrusted even after a deliberate user click.
+    // Accept only absolute HTTP(S) URLs without credentials.
+    void openWebLink(const QString& address);
     // Bounded: see kMaxDimension. Anything at or below it is passed through
     // untouched, including the non-positive values an unmounted renderer
     // reports (the controller rejects those).
