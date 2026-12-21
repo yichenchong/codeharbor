@@ -1563,9 +1563,15 @@ void TstTerminalPage::oscWebLinksOpenOnlyOnModifiedClick()
     QVERIFY(waitForJs(QStringLiteral("String(!!document.querySelector('.xterm-cursor-pointer'))"),
                       QStringLiteral("true"), kProbeTimeoutMs));
 
-    // Qt's ControlModifier maps to Command on macOS and Control elsewhere.
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, link);
-    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, link);
+    // QTest injects Qt modifiers directly. The macOS WebEngine runner
+    // translates Meta to the DOM's Command modifier for these events.
+#ifdef Q_OS_MACOS
+    constexpr auto linkModifier = Qt::MetaModifier;
+#else
+    constexpr auto linkModifier = Qt::ControlModifier;
+#endif
+    QTest::mouseClick(window, Qt::LeftButton, linkModifier, link);
     const QUrl expected(QStringLiteral("https://example.test/pull/20"));
     QTRY_COMPARE(m_openedLinks, QList<QUrl>{expected});
 
