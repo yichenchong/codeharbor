@@ -31,7 +31,7 @@
 // Skipped, never failed, when tmux is absent: a machine without tmux is a
 // legitimate place to run the remote suite.
 
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 
@@ -39,9 +39,7 @@ import { execFileRunner, killSession, listSessions, paneActivity, SPAWN_FAILED }
 import type { CommandResult, CommandRunner } from "../src/tmux.ts";
 import type { TerminalPaneTarget } from "../src/rpc-types.ts";
 
-// One private socket per test process, so two concurrent runs cannot see each
-// other's sessions.
-const SOCKET = `ch-remote-test-${process.pid}`;
+let nextSocket = 0;
 const SESSION = `ch_live_parse_${process.pid}`;
 
 function tmuxAvailable(): boolean {
@@ -70,11 +68,15 @@ const PRODUCTION_ENV: NodeJS.ProcessEnv = {
 delete PRODUCTION_ENV.TMUX;
 delete PRODUCTION_ENV.TMUX_PANE;
 
-const runner: CommandRunner = (argv) =>
-    new Promise<CommandResult>((resolve) => {
+function fixture(t: TestContext) {
+    // kill-server does not wait for the old server process to finish. Never
+    // let the next test's first client race teardown on the same socket.
+    const socket = `ch-remote-test-${process.pid}-${++nextSocket}`;
+    const runner: CommandRunner = (argv) => {
+        const { promise, resolve } = Promise.withResolvers<CommandResult>();
         execFile(
             "tmux",
-            ["-L", SOCKET, "-f", "/dev/null", ...argv],
+            ["-L", socket, "-f", "/dev/null", ...argv],
             { encoding: "utf8", env: PRODUCTION_ENV },
             (err, stdout, stderr) => {
                 if (err === null) {
@@ -88,21 +90,21 @@ const runner: CommandRunner = (argv) =>
                 });
             },
         );
-    });
-
-// (no wrapper around `runner`: the argv arrays below are clearer as literals)
+        return promise;
+    };
+    t.after(async () => { await runner(["kill-server"]); });
+    return { socket, runner };
+}
 
 test(
     "the real tmux binary's listing parses: a detached session is found, named and dated",
     { skip: SKIP },
     async (t) => {
+        const { runner } = fixture(t);
         // `-d` so nothing is attached, which is also the state the pane-activity
         // method exists for.
         const created = await runner(["new-session", "-d", "-s", SESSION]);
         assert.equal(created.code, 0, `could not create the session: ${created.stderr}`);
-        t.after(async () => {
-            await runner(["kill-server"]);
-        });
 
         // Output with NO client attached — the property the whole activity
         // subsystem rests on. `#{window_activity}` must advance for it.
@@ -180,11 +182,9 @@ test(
     "the production runner preserves Unicode session identity in the C locale",
     { skip: SKIP },
     async (t) => {
+        const { socket, runner } = fixture(t);
         const unicode = "日本語";
         const underscores = "______";
-        t.after(async () => {
-            await runner(["kill-server"]);
-        });
         // These names collide in tmux's sanitized C-locale output.
         for (const name of [unicode, underscores]) {
             const created = await runner(["-u", "new-session", "-d", "-s", name]);
@@ -199,7 +199,7 @@ test(
         delete process.env.TMUX;
         delete process.env.TMUX_PANE;
         const productionRunner: CommandRunner = (argv) =>
-            execFileRunner(["-L", SOCKET, ...argv]);
+            execFileRunner(["-L", socket, ...argv]);
         try {
             const sessions = await listSessions(productionRunner);
             assert.deepEqual(sessions.map((session) => session.name).sort(), [underscores, unicode]);
@@ -219,9 +219,7 @@ test(
     "killing a semicolon-suffixed session never kills its shorter namesake",
     { skip: SKIP },
     async (t) => {
-        t.after(async () => {
-            await runner(["kill-server"]);
-        });
+        const { runner } = fixture(t);
         const base = `${SESSION}_semicolon`;
         const created = await runner(["new-session", "-d", "-s", base]);
         assert.equal(created.code, 0, created.stderr);
@@ -248,9 +246,7 @@ test(
     "listing-to-kill preserves literal backslash, separator and target-sigil names",
     { skip: SKIP },
     async (t) => {
-        t.after(async () => {
-            await runner(["kill-server"]);
-        });
+        const { runner } = fixture(t);
         const sentinel = `${SESSION}_identity`;
         const created = await runner(["new-session", "-d", "-s", sentinel]);
         assert.equal(created.code, 0, created.stderr);
@@ -289,10 +285,8 @@ test(
     "a missing session named like an attached client cannot kill that client's session",
     { skip: SKIP, timeout: 15_000 },
     async (t) => {
+        const { socket, runner } = fixture(t);
         const sentinel = `${SESSION}_client_fallback`;
-        t.after(async () => {
-            await runner(["kill-server"]);
-        });
         const created = await runner([
             "new-session", "-d", "-s", sentinel, "sleep 60",
         ]);
@@ -303,7 +297,7 @@ test(
         // from a missing exact session name to a client name.
         const client = spawn(
             "tmux",
-            ["-L", SOCKET, "-f", "/dev/null", "-C", "attach-session", "-t", `=${sentinel}`],
+            ["-L", socket, "-f", "/dev/null", "-C", "attach-session", "-t", `=${sentinel}`],
             { env: PRODUCTION_ENV, timeout: 10_000 },
         );
         t.after(() => { client.kill(); });
