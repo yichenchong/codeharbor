@@ -1729,11 +1729,19 @@ bool SessionBootstrap::ensureRemoteService()
                 .arg(kMinimumRemoteNodeMinor)
                 .arg(m_repoRoot));
     }
-    if (!m_repoRoot.startsWith(QLatin1Char('/'))
-        || QDir::cleanPath(m_repoRoot) == QLatin1String("/")) {
+    // Interpret the server's POSIX path, not the client's filesystem grammar
+    // (on Windows, repeated leading slashes are treated as a UNC prefix).
+    qsizetype targetDepth = 0;
+    for (QStringView component : QStringView(m_repoRoot).tokenize(u'/', Qt::SkipEmptyParts)) {
+        if (component == u"..")
+            targetDepth = qMax<qsizetype>(0, targetDepth - 1);
+        else if (component != u".")
+            ++targetDepth;
+    }
+    if (!m_repoRoot.startsWith(QLatin1Char('/')) || targetDepth == 0) {
         // Inspecting any quoted path is harmless; installing requires an
-        // absolute directory other than the filesystem root. Check the clean
-        // path too, so "/./" and "/srv/.." cannot bypass the root refusal.
+        // absolute directory other than the filesystem root, even if its
+        // spelling contains "." or "..".
         // Tildes are not expanded in shell-quoted paths.
         return declineInstall(
             tr("Cannot install the CodeHarbor remote service into \"%1\". Give "
