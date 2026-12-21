@@ -254,8 +254,11 @@ void findMarker(NativeView *root, NSString *marker, WKWebView *__strong *match,
 class DarwinWebViewPolicyAdapter final : public ch::MobileWebViewPolicyAdapter {
 public:
     DarwinWebViewPolicyAdapter(QWindow *window, const QUrl &marker)
-        : window_(window), marker_(marker.toString(QUrl::FullyEncoded).toNSString())
+        : window_(window), marker_(marker.toNSURL().absoluteString)
     {
+        // Qt's Darwin WebView loads QUrl::toNSURL(), which can encode the '#'
+        // of an opaque about: URL as %23. Match that exact native URL rather
+        // than a differently serialized QUrl; never relax the marker check.
     }
 
     ~DarwinWebViewPolicyAdapter() override
