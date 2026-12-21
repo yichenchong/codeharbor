@@ -61,7 +61,8 @@ class TerminalController;
 // THIS pane's PTY, its geometry, its visibility, its mount handshake, and how
 // much output it has consumed). An image pasted into this pane can be staged
 // on its terminal host, but the page supplies the bytes, not a local clipboard
-// read request, remote path, or target.
+// read request, remote path, or target. It can also request a validated
+// HTTP(S) URL in the system browser, never navigate the privileged view.
 
 class TerminalBridge : public QObject {
     Q_OBJECT

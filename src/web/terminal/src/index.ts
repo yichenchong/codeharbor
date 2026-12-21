@@ -362,7 +362,6 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
             return false;
         }
     };
-    const isMac = pageWindow.navigator.userAgent.includes("Mac");
     term.attachCustomKeyEventHandler((event) => {
         if (event.type !== "keydown") {
             return true;

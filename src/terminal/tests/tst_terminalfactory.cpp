@@ -1362,14 +1362,14 @@ void TstTerminalFactory::bridgeExposesNoRemoteTargetingSlots()
     callable.sort();
 
     // The contract, and nothing else. requestClear() is Q_INVOKABLE for the app
-    // side and is a view-only operation; the rest is this pane's own input,
-    // a clipboard image for this pane's host,
-    // geometry, visibility, mount handshake and output-consumption report. No
+    // side and is a view-only operation. The page can drive this pane, stage
+    // a pasted image on its host, or request a validated web URL. No
     // attach, no kill, no detach, no tmux target, no working directory, no
     // session id.
     QCOMPARE(callable,
              QStringList({QStringLiteral("notifyOutputConsumed"),
-                          QStringLiteral("notifyViewVisible"), QStringLiteral("pasteClipboardImage"),
+                          QStringLiteral("notifyViewVisible"), QStringLiteral("openWebLink"),
+                          QStringLiteral("pasteClipboardImage"),
                           QStringLiteral("ready"),
                           QStringLiteral("requestClear"), QStringLiteral("resize"),
                           QStringLiteral("sendBinaryInput"), QStringLiteral("sendInput")}));
