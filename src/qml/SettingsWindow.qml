@@ -13,10 +13,7 @@ Rectangle {
     id: root
     objectName: "settingsWindow"
     property bool shown: false
-    // Source-loaded tests can choose the initial pane before Loader creation;
-    // the application leaves this unset and therefore keeps Appearance first.
-    property string selectedGroup: typeof initialSettingsGroup === "string"
-                                   ? initialSettingsGroup : "appearance"
+    property string selectedGroup: "appearance"
     property var toolbarItems: []
     property var viewerDefaultEntries: []
     property var profileEntries: []
@@ -843,6 +840,7 @@ Rectangle {
         }
 
         Loader {
+            objectName: "settingsGroupLoader"
             // The Connect sheet picks Server before opening Settings. Do not
             // start creating the hidden Appearance pane just to discard it.
             active: root.shown

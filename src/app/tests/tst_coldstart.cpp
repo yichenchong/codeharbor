@@ -859,10 +859,7 @@ void TstColdStart::step2_addAServerThroughTheSettingsWindow()
     // still up with nothing to connect to.
     QVERIFY(settingsItem->z() > qobject_cast<QQuickItem*>(sheet)->z());
 
-    // The Server group, chosen from the settings window's own group list.
-    QQuickItem* serverGroup = findByName(settings, QStringLiteral("settingsGroup:server"));
-    QVERIFY2(serverGroup != nullptr, "the settings window has no Server group");
-    QVERIFY(QMetaObject::invokeMethod(serverGroup, "clicked"));
+    // The connect sheet opens Server directly; no second click is needed.
     QCOMPARE(settings->property("selectedGroup").toString(), QStringLiteral("server"));
 
     // The pane is loaded on demand; nothing below exists until the Loader is

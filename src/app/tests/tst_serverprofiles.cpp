@@ -213,8 +213,7 @@ int attachedRole(QObject* item)
     return role.isValid() ? role.toInt() : -1;
 }
 
-// Switches the settings sheet to another preference pane and waits for the
-// Loader, the same way loadSettings() does for the server pane.
+// Opens the requested settings pane and waits for its controls to load.
 bool showSettingsPane(QQuickItem* root, const QString& group)
 {
     QObject* const loader =
@@ -222,6 +221,7 @@ bool showSettingsPane(QQuickItem* root, const QString& group)
     if (!loader)
         return false;
     root->setProperty("selectedGroup", group);
+    root->setProperty("shown", true);
     QElapsedTimer paneWait;
     paneWait.start();
     while (loader->property("status").toInt() != 1 && paneWait.elapsed() < 1000) {
@@ -1906,9 +1906,6 @@ std::unique_ptr<QQuickView> TstServerProfiles::loadQml(const QString& path,
     view->engine()->rootContext()->setContextProperty(QStringLiteral("Theme"), theme);
     if (app)
         view->engine()->rootContext()->setContextProperty(QStringLiteral("app"), app);
-    if (path.endsWith(QStringLiteral("SettingsWindow.qml")))
-        view->engine()->rootContext()->setContextProperty(
-            QStringLiteral("initialSettingsGroup"), QStringLiteral("server"));
 
     view->setSource(QUrl::fromLocalFile(path));
     if (view->status() != QQuickView::Ready) {
@@ -1929,31 +1926,9 @@ std::unique_ptr<QQuickView> TstServerProfiles::loadQml(const QString& path,
 std::unique_ptr<QQuickView> TstServerProfiles::loadSettings(TestApp* app)
 {
     auto view = loadQml(QStringLiteral(CH_SETTINGSWINDOW_QML), app);
-    if (!view || !view->rootObject())
-        return view;
-    QObject* const loader =
-        view->rootObject()->findChild<QObject*>(QStringLiteral("settingsGroupLoader"));
-    if (!loader)
+    if (!view || !view->rootObject()
+        || !showSettingsPane(view->rootObject(), QStringLiteral("server")))
         return nullptr;
-    // Finish the default pane before selecting the server pane. Switching a
-    // Loader while its first component is incubating produces teardown warnings
-    // and can leave the test engine with a destroyed incubation context.
-    loader->setProperty("asynchronous", false);
-    const auto waitForPane = [&] {
-        QElapsedTimer paneWait;
-        paneWait.start();
-        while (loader->property("status").toInt() != 1 && paneWait.elapsed() < 1000) {
-            QCoreApplication::processEvents();
-            QTest::qWait(10);
-        }
-        return loader->property("status").toInt() == 1;
-    };
-    if (!waitForPane())
-        return nullptr;
-    view->rootObject()->setProperty("selectedGroup", QStringLiteral("server"));
-    if (!waitForPane())
-        return nullptr;
-    QCoreApplication::processEvents();
     return view;
 }
 
@@ -2899,10 +2874,6 @@ void TstServerProfiles::tabbingCannotLeaveTheSettingsSheet()
     QQuickItem* const before = harness->findChild<QQuickItem*>(QStringLiteral("decoyBefore"));
     QVERIFY(sheet && before);
 
-    QObject* const paneLoader =
-        sheet->findChild<QObject*>(QStringLiteral("settingsGroupLoader"));
-    QVERIFY(paneLoader != nullptr);
-    paneLoader->setProperty("asynchronous", false);
     QVERIFY(showSettingsPane(sheet, QStringLiteral("appearance")));
 
     QVERIFY(before->activeFocusOnTab());
