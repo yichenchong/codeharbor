@@ -47,7 +47,6 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlError>
-#include <QQmlIncubationController>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QRegularExpression>
@@ -447,36 +446,14 @@ void settle(int ms = 120)
     QCoreApplication::processEvents();
 }
 
-// Opens the Settings sheet on its server group and waits until that pane has a
-// size, because the positioners inside it lay out on a polish pass and any
-// geometry read before that is meaningless.
-//
-// The wait on the loader's FIRST pane is not padding: switching `selectedGroup`
-// while that creation is still in flight cancels it, and the cancelled
-// incubation logs two QML warnings ("Cannot create delegate" and "Object or
-// context destroyed during incubation") that the warning check at the end of a
-// test would then report. A user cannot outrun the first frame; only a test can.
+// Match the connect sheet: select Server before opening Settings.
 bool showServerPane(Surface &surface)
 {
     QQuickItem *root = surface.root();
-    auto *groupLoader =
-            qobject_cast<QQuickItem *>(surface.child(QStringLiteral("settingsGroupLoader")));
-    if (!root || !groupLoader)
-        return false;
-    root->setProperty("shown", true);
-    const bool firstPaneSettled = QTest::qWaitFor(
-            [&] {
-                auto *first = groupLoader->property("item").value<QQuickItem *>();
-                if (!first || first->width() <= 0 || first->height() <= 0)
-                    return false;
-                const QQmlIncubationController *pending =
-                        surface.view.engine()->incubationController();
-                return !pending || pending->incubatingObjectCount() == 0;
-            },
-            2000);
-    if (!firstPaneSettled)
+    if (!root)
         return false;
     root->setProperty("selectedGroup", QStringLiteral("server"));
+    root->setProperty("shown", true);
     settle(120);
     auto *pane = qobject_cast<QQuickItem *>(surface.child(QStringLiteral("serverPane")));
     return pane && QTest::qWaitFor([&] { return pane->width() > 0 && pane->height() > 0; }, 2000);

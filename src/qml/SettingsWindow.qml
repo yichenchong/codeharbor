@@ -524,8 +524,15 @@ Rectangle {
         root.dismissed();
     }
 
+    onSelectedGroupChanged: {
+        if (root.selectedGroup !== "server" && forgetHostDialog.visible)
+            forgetHostDialog.close();
+    }
+
     onVisibleChanged: {
         if (!root.visible) {
+            if (forgetHostDialog.visible)
+                forgetHostDialog.close();
             // Re-checked for liveness: the item can have been destroyed, hidden
             // or disabled while the sheet was up.
             var previous = root.focusReturnItem;
@@ -836,11 +843,9 @@ Rectangle {
         }
 
         Loader {
-            id: paneLoader
-            objectName: "settingsGroupLoader"
-            // Group panes are small and switching them must finish before the
-            // old pane is destroyed; asynchronous incubation can otherwise
-            // leave a delegate attached to a disappearing settings window.
+            // The Connect sheet picks Server before opening Settings. Do not
+            // start creating the hidden Appearance pane just to discard it.
+            active: root.shown
             asynchronous: false
             anchors.top: header.bottom
             anchors.left: sidebar.right
@@ -1381,16 +1386,7 @@ Rectangle {
                 hostStoreError = result.error;
             }
 
-            Component.onCompleted: {
-                if (visible)
-                    refreshSavedHosts();
-            }
-            onVisibleChanged: {
-                if (visible)
-                    refreshSavedHosts();
-                else if (forgetHostDialog.opened)
-                    forgetHostDialog.close();
-            }
+            Component.onCompleted: refreshSavedHosts()
             Connections {
                 target: typeof app !== "undefined" && app && typeof app.savedKnownHosts === "function"
                         ? app : null

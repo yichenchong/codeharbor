@@ -30,7 +30,10 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDir>
 #include <QFile>
+#include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QMetaMethod>
 #include <QMetaObject>
@@ -2245,6 +2248,19 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationName(QStringLiteral("CodeHarbor"));
     QGuiApplication::setOrganizationName(QStringLiteral("CodeHarbor"));
     QGuiApplication::setApplicationVersion(QStringLiteral(CODEHARBOR_VERSION));
+
+#ifdef Q_OS_WIN
+    // The Windows offscreen plugin can use Qt's font directory instead of
+    // the Windows catalogue. Register a real test font before loading QML.
+    const QDir windows(qEnvironmentVariable("WINDIR", QStringLiteral("C:/Windows")));
+    const QString path = windows.filePath(QStringLiteral("Fonts/arial.ttf"));
+    const int font = QFontDatabase::addApplicationFont(path);
+    if (font < 0) {
+        qCritical().noquote() << "Could not register the QML test font:" << path;
+        return 1;
+    }
+    app.setFont(QFont(QFontDatabase::applicationFontFamilies(font).constFirst()));
+#endif
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
