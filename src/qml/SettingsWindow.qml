@@ -13,10 +13,7 @@ Rectangle {
     id: root
     objectName: "settingsWindow"
     property bool shown: false
-    // Source-loaded tests can choose the initial pane before Loader creation;
-    // the application leaves this unset and therefore keeps Appearance first.
-    property string selectedGroup: typeof initialSettingsGroup === "string"
-                                   ? initialSettingsGroup : "appearance"
+    property string selectedGroup: "appearance"
     property var toolbarItems: []
     property var viewerDefaultEntries: []
     property var profileEntries: []
@@ -524,8 +521,15 @@ Rectangle {
         root.dismissed();
     }
 
+    onSelectedGroupChanged: {
+        if (root.selectedGroup !== "server" && forgetHostDialog.visible)
+            forgetHostDialog.close();
+    }
+
     onVisibleChanged: {
         if (!root.visible) {
+            if (forgetHostDialog.visible)
+                forgetHostDialog.close();
             // Re-checked for liveness: the item can have been destroyed, hidden
             // or disabled while the sheet was up.
             var previous = root.focusReturnItem;
@@ -705,6 +709,27 @@ Rectangle {
         onRejected: root.pendingDeleteId = ""
     }
 
+    AppDialog {
+        id: forgetHostDialog
+        objectName: "forgetHostDialog"
+        property string host: ""
+        title: qsTr("Forget saved host keys?")
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        defaultButton: Dialog.Cancel
+        anchors.centerIn: Overlay.overlay
+        width: 400
+
+        Label {
+            width: parent ? parent.width : 360
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.text
+            text: qsTr("Forget the keys saved for %1 on this device? This does not disconnect an open session or approve a replacement key. Verify any new fingerprint before accepting it.")
+                      .arg(forgetHostDialog.host)
+        }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: Theme.surface
@@ -815,11 +840,10 @@ Rectangle {
         }
 
         Loader {
-            id: paneLoader
             objectName: "settingsGroupLoader"
-            // Group panes are small and switching them must finish before the
-            // old pane is destroyed; asynchronous incubation can otherwise
-            // leave a delegate attached to a disappearing settings window.
+            // The Connect sheet picks Server before opening Settings. Do not
+            // start creating the hidden Appearance pane just to discard it.
+            active: root.shown
             asynchronous: false
             anchors.top: header.bottom
             anchors.left: sidebar.right
@@ -1348,6 +1372,37 @@ Rectangle {
 
         Flickable {
             objectName: "serverPane"
+            id: serverPage
+            property var savedHosts: []
+            property string hostStoreError: ""
+
+            function refreshSavedHosts() {
+                if (typeof app === "undefined" || !app || typeof app.savedKnownHosts !== "function")
+                    return;
+                var result = app.savedKnownHosts();
+                savedHosts = result.hosts;
+                hostStoreError = result.error;
+            }
+
+            Component.onCompleted: refreshSavedHosts()
+            Connections {
+                target: typeof app !== "undefined" && app && typeof app.savedKnownHosts === "function"
+                        ? app : null
+                function onConnectionStateChanged() {
+                    if (serverPage.visible)
+                        serverPage.refreshSavedHosts();
+                }
+            }
+            Connections {
+                target: forgetHostDialog
+                function onAccepted() {
+                    var error = app.forgetKnownHost(forgetHostDialog.host);
+                    if (error.length > 0)
+                        serverPage.hostStoreError = error;
+                    else
+                        serverPage.refreshSavedHosts();
+                }
+            }
             clip: true
             contentWidth: width
             contentHeight: serverColumn.implicitHeight
@@ -1632,6 +1687,42 @@ Rectangle {
                         onClicked: {
                             root.saveProfile();
                             root.upgradeRequested(root.selectedProfileId);
+                        }
+                    }
+                }
+
+                Label {
+                    text: qsTr("Saved SSH host keys")
+                    color: Theme.text
+                    font.bold: true
+                    font.pixelSize: Theme.fontSizeBody
+                }
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    color: serverPage.hostStoreError.length > 0 ? Theme.warning : Theme.textDim
+                    text: serverPage.hostStoreError.length > 0 ? serverPage.hostStoreError
+                        : serverPage.savedHosts.length === 0 ? qsTr("No saved host keys on this device.")
+                        : qsTr("These keys are saved on this device independently of your server profiles.")
+                }
+                Row {
+                    visible: serverPage.savedHosts.length > 0
+                    spacing: 8
+
+                    ChoiceBox {
+                        id: savedHostPicker
+                        objectName: "savedHostPicker"
+                        label: qsTr("Saved SSH host keys")
+                        model: serverPage.savedHosts
+                    }
+                    SheetButton {
+                        objectName: "forgetHostButton"
+                        text: qsTr("Forget host")
+                        enabled: savedHostPicker.currentIndex >= 0
+                        accent: Theme.danger
+                        onClicked: {
+                            forgetHostDialog.host = savedHostPicker.currentText;
+                            forgetHostDialog.open();
                         }
                     }
                 }

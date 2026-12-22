@@ -179,6 +179,11 @@ server password instead. Neither secret is stored. The first connection shows
 the host's fingerprint and refuses to continue until you accept it — an unknown
 key is never trusted silently.
 
+On desktop, **Settings → Server → Saved SSH host keys** lets you forget the
+saved keys for one host and port without deleting its server profile. If a
+server key has changed, verify the new fingerprint through a trusted channel
+before accepting it on reconnect.
+
 CodeHarbor explicitly reads the current user's `~/.ssh/config`; the saved
 profile's user and port take precedence. A missing user config does not enable
 implicit parsing of `/etc/ssh/ssh_config`. On Windows, a configured `IdentityFile`

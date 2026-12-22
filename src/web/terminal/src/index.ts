@@ -366,6 +366,14 @@ export function mountTerminal(element: HTMLElement, bridge: TerminalBridge): Ter
         if (event.type !== "keydown") {
             return true;
         }
+        // xterm.js on non-Mac platforms aliases Alt+Up/Down to Ctrl+Up/Down.
+        // Keep the modifier distinct for applications with their own bindings.
+        if (!isMac && event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey
+            && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+            event.preventDefault();
+            term.input(event.key === "ArrowUp" ? "\x1b[1;3A" : "\x1b[1;3B", true);
+            return false;
+        }
         const action = clipboardKeyAction(event, {
             isMac,
             hasSelection: term.hasSelection(),

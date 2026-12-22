@@ -82,6 +82,9 @@ public:
     // to <AppConfigLocation>/known_hosts.
     void setKnownHostsPath(const QString& path);
     QString knownHostsPath() const { return m_knownHostsPath; }
+    QStringList savedKnownHosts(QString& error) const;
+    QString forgetKnownHost(const QString& host);
+
 
     // Upper bound, in milliseconds, on how long connectAndWire() may stall
     // before the endpoint has proven it is a live SSH server (see

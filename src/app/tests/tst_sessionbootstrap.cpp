@@ -349,6 +349,7 @@ private slots:
     void wiresAndReportsState();
     void initialConnectFailureDoesNotRetry();
     void existingUnreadableKnownHostsFailsClosed();
+    void forgettingHostsLeavesMissingAndUnreadableStoresAlone();
     void unknownHostKeyIsNeverTrustedWithoutADecisionPolicy();
     void unattendedTrustDoesNotOutliveTheAttempt();
     void environmentTrustDoesNotLeakIntoAttendedConnect();
@@ -827,6 +828,23 @@ void TstSessionBootstrap::existingUnreadableKnownHostsFailsClosed()
     QCOMPARE(errorSpy.size(), 1);
     QVERIFY(errorSpy.at(0).at(0).toString().contains(
         QStringLiteral("trusted-host store")));
+}
+
+void TstSessionBootstrap::forgettingHostsLeavesMissingAndUnreadableStoresAlone()
+{
+    Harness h;
+    const QString path = h.boot.knownHostsPath();
+    QString error;
+    QVERIFY(h.boot.savedKnownHosts(error).isEmpty());
+    QVERIFY(error.isEmpty());
+    QVERIFY(h.boot.forgetKnownHost(h.host).isEmpty());
+    QVERIFY(!QFileInfo::exists(path));
+
+    QVERIFY(QDir().mkpath(path));
+    QVERIFY(h.boot.savedKnownHosts(error).isEmpty());
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!h.boot.forgetKnownHost(h.host).isEmpty());
+    QVERIFY(QFileInfo(path).isDir());
 }
 
 // SPEC 12.1: an unknown host key is the USER's decision. A wire attempt that

@@ -732,6 +732,7 @@ private slots:
     void rendererReportsItsInitialSizeToTheController();
     void controllerStateAndOutputReachTheRenderer();
     void keystrokesReachTheControllerTransport();
+    void altVerticalArrowsReachTheControllerTransport();
     // The two renderer preferences must not be multiplied together: raising the
     // pixel ratio buys sharpness, and only the font size decides how big the
     // text looks.
@@ -1051,6 +1052,33 @@ void TstTerminalPage::keystrokesReachTheControllerTransport()
     QCOMPARE(evalJs(QString::fromLatin1(kJsPressEnter)), QStringLiteral("SENT"));
     QTRY_VERIFY_WITH_TIMEOUT(transport.data().contains('\r'), kProbeTimeoutMs);
     qInfo() << "keystroke reached the transport as" << transport.data().toHex();
+
+    m_controller->setTransport(nullptr);
+}
+
+void TstTerminalPage::altVerticalArrowsReachTheControllerTransport()
+{
+    auto* window = qobject_cast<QQuickWindow*>(m_window.get());
+    QVERIFY(window);
+    if (!QTest::qWaitForWindowExposed(window))
+        QSKIP("the window was never exposed, so real input cannot be delivered");
+    QVariant focused;
+    QVERIFY(QMetaObject::invokeMethod(m_window.get(), "focusPane",
+                                      Q_RETURN_ARG(QVariant, focused)));
+    QVERIFY(focused.toBool());
+
+    QBuffer transport;
+    QVERIFY(transport.open(QIODevice::WriteOnly));
+    m_controller->setTransport(&transport);
+    QVERIFY(waitForRendererInputTransport());
+
+    QVERIFY(waitForJs(QStringLiteral(
+        "window.codeharborFocusTerminal();"
+        "window.codeharborTerminalDiagnostics().inputFocused ? 'FOCUSED' : 'WAIT'"),
+        QStringLiteral("FOCUSED"), kProbeTimeoutMs));
+    QTest::keyClick(window, Qt::Key_Up, Qt::AltModifier);
+    QTest::keyClick(window, Qt::Key_Down, Qt::AltModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(transport.data(), QByteArrayLiteral("\x1b[1;3A\x1b[1;3B"), 5000);
 
     m_controller->setTransport(nullptr);
 }
